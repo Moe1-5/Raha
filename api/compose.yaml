@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_DB: raha
+      POSTGRES_USER: raha
+      POSTGRES_PASSWORD: raha-local-only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - raha_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raha -d raha"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  raha_postgres_data:

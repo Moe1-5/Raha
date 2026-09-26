@@ -1,0 +1,366 @@
+import Fastify, { type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { allowedOrigins, isProduction } from './config.js';
+import { pool, transaction } from './db.js';
+import { ApiError } from './errors.js';
+import { audit, availability, createHold, setInventory, setStaffBlock } from './inventory.js';
+import { hashPassword, randomToken, tokenHash, verifyPassword, verifyTotp, newTotpSecret } from './security.js';
+import { createSupportMessage, customerBooking, mockConfirm, supportThreadForCustomer } from './bookings.js';
+import { adminBookings, changeStayStatus, hotelCalendar, staffStays } from './operations.js';
+
+const uuid = z.uuid();
+const date = z.iso.date();
+const names = { nameAr: z.string().trim().min(2).max(150), nameEn: z.string().trim().min(2).max(150), nameTr: z.string().trim().min(2).max(150) };
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new ApiError(400, result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '));
+  return result.data;
+}
+
+type Actor = { id: string; email: string; role: 'admin' | 'hotel_staff' };
+
+async function actor(request: FastifyRequest, role?: Actor['role']): Promise<Actor> {
+  const authorization = request.headers.authorization;
+  if (!authorization?.startsWith('Bearer ')) throw new ApiError(401, 'Authentication required');
+  const token = authorization.slice(7);
+  if (token.length < 32 || token.length > 256) throw new ApiError(401, 'Invalid session');
+  const result = await pool.query<Actor>(
+    `SELECT u.id,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id
+       WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true`, [tokenHash(token)]);
+  const user = result.rows[0];
+  if (!user) throw new ApiError(401, 'Invalid or expired session');
+  if (role && user.role !== role) throw new ApiError(403, 'Insufficient permissions');
+  return user;
+}
+
+async function assigned(actorId: string, hotelId: string): Promise<void> {
+  const found = await pool.query('SELECT 1 FROM user_hotel_assignments WHERE user_id=$1 AND hotel_id=$2', [actorId, hotelId]);
+  if (!found.rowCount) throw new ApiError(403, 'Hotel is not assigned to this account');
+}
+
+export function buildApp() {
+  const app = Fastify({ logger: true, bodyLimit: 64 * 1024, trustProxy: false });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ApiError) return reply.code(error.statusCode).send({ error: error.message });
+    if (error && typeof error === 'object' && 'code' in error && error.code === '23505') return reply.code(409).send({ error: 'Record already exists' });
+    app.log.error(error);
+    return reply.code(500).send({ error: 'Internal server error' });
+  });
+
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin;
+    if (!origin) return;
+    if (!allowedOrigins.includes(origin)) throw new ApiError(403, 'Origin not allowed');
+    reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin')
+      .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key')
+      .header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
+    if (request.method === 'OPTIONS') return reply.code(204).send();
+  });
+
+  app.get('/health', async () => {
+    await pool.query('SELECT 1');
+    return { ok: true };
+  });
+
+  app.get('/v1/hotels', async () => {
+    const result = await pool.query(
+      `SELECT h.id,h.slug,h.name_ar AS "nameAr",h.name_en AS "nameEn",h.name_tr AS "nameTr",h.city,
+        COALESCE(json_agg(json_build_object('id',r.id,'nameAr',r.name_ar,'nameEn',r.name_en,'nameTr',r.name_tr,'maxGuests',r.max_guests)) FILTER (WHERE r.id IS NOT NULL), '[]') AS "roomTypes"
+       FROM hotels h LEFT JOIN room_types r ON r.hotel_id=h.id AND r.is_active=true
+       WHERE h.is_active=true GROUP BY h.id ORDER BY h.created_at`);
+    return { hotels: result.rows };
+  });
+
+  app.get('/v1/availability', async (request) => {
+    const query = parse(z.object({ roomTypeId: uuid, checkIn: date, checkOut: date, rooms: z.coerce.number().int().min(1).max(10).default(1) }), request.query);
+    return availability(query.roomTypeId, query.checkIn, query.checkOut, query.rooms);
+  });
+
+  app.post('/v1/holds', async (request, reply) => {
+    const input = parse(z.object({ roomTypeId: uuid, checkIn: date, checkOut: date, rooms: z.number().int().min(1).max(10), guests: z.number().int().min(1).max(50) }), request.body);
+    const idempotencyKey = request.headers['idempotency-key'];
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
+    const hold = await createHold({ ...input, idempotencyKey });
+    return reply.code(hold.reused ? 200 : 201).send(hold);
+  });
+
+  app.get('/v1/bookings/:bookingId', async (request) => {
+    const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
+    return customerBooking(bookingId, request.headers.authorization);
+  });
+
+  app.post('/v1/bookings/:bookingId/support', async (request, reply) => {
+    const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
+    const { message } = parse(z.object({ message: z.string().trim().min(5).max(4000) }), request.body);
+    return reply.code(201).send(await createSupportMessage(bookingId, request.headers.authorization, message));
+  });
+
+  app.get('/v1/bookings/:bookingId/support/:threadId', async (request) => {
+    const { bookingId, threadId } = parse(z.object({ bookingId: uuid, threadId: uuid }), request.params);
+    return supportThreadForCustomer(threadId, bookingId, request.headers.authorization);
+  });
+
+  app.post('/v1/auth/login', async (request) => {
+    const input = parse(z.object({ email: z.email().max(254), password: z.string().min(1), totp: z.string().regex(/^\d{6}$/) }), request.body);
+    const user = await pool.query<{ id: string; email: string; role: Actor['role']; password_hash: string; totp_secret: string }>(
+      `SELECT id,email,role,password_hash,totp_secret FROM users WHERE lower(email)=lower($1) AND is_active=true`, [input.email]);
+    const found = user.rows[0];
+    // Password check still runs for unknown users to reduce account enumeration by timing.
+    const fallbackHash = 'scrypt:00000000000000000000000000000000:' + '0'.repeat(128);
+    const passwordOk = await verifyPassword(input.password, found?.password_hash ?? fallbackHash);
+    if (!found || !passwordOk || !verifyTotp(found.totp_secret, input.totp)) throw new ApiError(401, 'Invalid credentials');
+    const token = randomToken();
+    await pool.query('INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now() + interval \'8 hours\')', [found.id, tokenHash(token)]);
+    return { token, expiresInSeconds: 28800, user: { id: found.id, email: found.email, role: found.role } };
+  });
+
+  app.get('/v1/auth/me', async (request) => ({ user: await actor(request) }));
+  app.post('/v1/auth/logout', async (request) => {
+    await actor(request);
+    await pool.query('DELETE FROM sessions WHERE token_hash=$1', [tokenHash(request.headers.authorization!.slice(7))]);
+    return { ok: true };
+  });
+
+  app.get('/v1/admin/hotels', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query('SELECT id,slug,name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",city,is_active AS "isActive" FROM hotels ORDER BY created_at');
+    return { hotels: result.rows };
+  });
+
+  app.post('/v1/admin/hotels', async (request, reply) => {
+    const user = await actor(request, 'admin');
+    const input = parse(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80), ...names, city: z.enum(['makkah', 'madinah']) }), request.body);
+    const result = await transaction(async (client) => {
+      const created = await client.query<{ id: string }>(
+        'INSERT INTO hotels (slug,name_ar,name_en,name_tr,city) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [input.slug, input.nameAr, input.nameEn, input.nameTr, input.city]);
+      await audit(client, user.id, 'hotel.create', 'hotel', created.rows[0]!.id, { slug: input.slug });
+      return created.rows[0]!;
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.patch('/v1/admin/hotels/:hotelId', async (request) => {
+    const user = await actor(request, 'admin');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    return transaction(async (client) => {
+      const changed = await client.query('UPDATE hotels SET is_active=$2 WHERE id=$1 RETURNING id', [hotelId, isActive]);
+      if (!changed.rowCount) throw new ApiError(404, 'Hotel not found');
+      await audit(client, user.id, 'hotel.active', 'hotel', hotelId, { isActive });
+      return { id: hotelId, isActive };
+    });
+  });
+
+  app.post('/v1/admin/hotels/:hotelId/room-types', async (request, reply) => {
+    const user = await actor(request, 'admin');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    const input = parse(z.object({ ...names, maxGuests: z.number().int().min(1).max(20) }), request.body);
+    const result = await transaction(async (client) => {
+      const created = await client.query<{ id: string }>(
+        'INSERT INTO room_types (hotel_id,name_ar,name_en,name_tr,max_guests) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [hotelId, input.nameAr, input.nameEn, input.nameTr, input.maxGuests]);
+      await audit(client, user.id, 'room_type.create', 'room_type', created.rows[0]!.id, { hotelId });
+      return created.rows[0]!;
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get('/v1/admin/hotels/:hotelId/room-types', async (request) => {
+    await actor(request, 'admin');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    const result = await pool.query(`SELECT id,name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",
+      max_guests AS "maxGuests",is_active AS "isActive" FROM room_types WHERE hotel_id=$1 ORDER BY created_at,id`, [hotelId]);
+    return { roomTypes: result.rows };
+  });
+
+  app.patch('/v1/admin/room-types/:roomTypeId', async (request) => {
+    const user = await actor(request, 'admin');
+    const { roomTypeId } = parse(z.object({ roomTypeId: uuid }), request.params);
+    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    return transaction(async (client) => {
+      const changed = await client.query('UPDATE room_types SET is_active=$2 WHERE id=$1 RETURNING id', [roomTypeId, isActive]);
+      if (!changed.rowCount) throw new ApiError(404, 'Room type not found');
+      await audit(client, user.id, 'room_type.active', 'room_type', roomTypeId, { isActive });
+      return { id: roomTypeId, isActive };
+    });
+  });
+
+  app.put('/v1/admin/room-types/:roomTypeId/inventory/:stayDate', async (request) => {
+    const user = await actor(request, 'admin');
+    const { roomTypeId, stayDate } = parse(z.object({ roomTypeId: uuid, stayDate: date }), request.params);
+    const { allotment, priceHalalas } = parse(z.object({ allotment: z.number().int().min(0).max(10000), priceHalalas: z.number().int().min(0).max(1_000_000_000) }), request.body);
+    return setInventory(user.id, roomTypeId, stayDate, allotment, priceHalalas);
+  });
+
+  app.get('/v1/admin/hotels/:hotelId/inventory', async (request) => {
+    await actor(request, 'admin');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    const { from, to } = parse(z.object({ from: date, to: date }), request.query);
+    return hotelCalendar(hotelId, from, to, true);
+  });
+
+  app.get('/v1/admin/bookings', async (request) => {
+    await actor(request, 'admin');
+    const { from, to, hotelId, status } = parse(z.object({
+      from: date, to: date, hotelId: uuid.optional(),
+      status: z.enum(['confirmed', 'checked_in', 'checked_out', 'no_show']).optional()
+    }), request.query);
+    return adminBookings(from, to, hotelId, status);
+  });
+
+  app.post('/v1/admin/staff', async (request, reply) => {
+    const user = await actor(request, 'admin');
+    const input = parse(z.object({ email: z.email().max(254), password: z.string().min(16).max(200), hotelIds: z.array(uuid).min(1).max(20) }), request.body);
+    const secret = newTotpSecret();
+    const passwordHash = await hashPassword(input.password);
+    const created = await transaction(async (client) => {
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO users (email,password_hash,role,totp_secret) VALUES ($1,$2,'hotel_staff',$3) RETURNING id`,
+        [input.email, passwordHash, secret]);
+      for (const hotelId of new Set(input.hotelIds)) await client.query('INSERT INTO user_hotel_assignments (user_id,hotel_id) VALUES ($1,$2)', [result.rows[0]!.id, hotelId]);
+      await audit(client, user.id, 'staff.create', 'user', result.rows[0]!.id, { hotelIds: input.hotelIds });
+      return result.rows[0]!;
+    });
+    return reply.code(201).send({ ...created, totpSecret: secret, warning: 'Show this secret to staff securely once; it will not be returned again.' });
+  });
+
+  app.get('/v1/admin/staff', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query(`SELECT u.id,u.email,u.is_active AS "isActive",u.created_at AS "createdAt",
+      COALESCE(array_agg(a.hotel_id) FILTER (WHERE a.hotel_id IS NOT NULL),'{}') AS "hotelIds"
+      FROM users u LEFT JOIN user_hotel_assignments a ON a.user_id=u.id
+      WHERE u.role='hotel_staff' GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200`);
+    return { staff: result.rows };
+  });
+
+  app.patch('/v1/admin/staff/:staffId', async (request) => {
+    const user = await actor(request, 'admin');
+    const { staffId } = parse(z.object({ staffId: uuid }), request.params);
+    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    return transaction(async (client) => {
+      const changed = await client.query("UPDATE users SET is_active=$2 WHERE id=$1 AND role='hotel_staff' RETURNING id", [staffId, isActive]);
+      if (!changed.rowCount) throw new ApiError(404, 'Staff account not found');
+      if (!isActive) await client.query('DELETE FROM sessions WHERE user_id=$1', [staffId]);
+      await audit(client, user.id, 'staff.active', 'user', staffId, { isActive });
+      return { id: staffId, isActive };
+    });
+  });
+
+  app.put('/v1/admin/staff/:staffId/hotels', async (request) => {
+    const user = await actor(request, 'admin');
+    const { staffId } = parse(z.object({ staffId: uuid }), request.params);
+    const { hotelIds } = parse(z.object({ hotelIds: z.array(uuid).min(1).max(20) }), request.body);
+    return transaction(async (client) => {
+      const staff = await client.query("SELECT id FROM users WHERE id=$1 AND role='hotel_staff' FOR UPDATE", [staffId]);
+      if (!staff.rowCount) throw new ApiError(404, 'Staff account not found');
+      await client.query('DELETE FROM user_hotel_assignments WHERE user_id=$1', [staffId]);
+      for (const hotelId of new Set(hotelIds)) await client.query('INSERT INTO user_hotel_assignments (user_id,hotel_id) VALUES ($1,$2)', [staffId, hotelId]);
+      await audit(client, user.id, 'staff.assign_hotels', 'user', staffId, { hotelIds });
+      return { id: staffId, hotelIds: [...new Set(hotelIds)] };
+    });
+  });
+
+  app.get('/v1/admin/audit', async (request) => {
+    await actor(request, 'admin');
+    const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }), request.query);
+    const result = await pool.query(`SELECT a.id,a.action,a.target_type AS "targetType",a.target_id AS "targetId",
+      a.details,a.created_at AS "createdAt",u.email AS "actorEmail"
+      FROM audit_events a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT $1`, [limit]);
+    return { events: result.rows };
+  });
+
+  app.get('/v1/admin/support', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query(`SELECT t.id,t.booking_id AS "bookingId",t.status,t.created_at AS "createdAt",
+      b.guest_name AS "guestName",b.guest_email AS "guestEmail",h.name_en AS "hotelName"
+      FROM support_threads t JOIN bookings b ON b.id=t.booking_id
+      JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
+      ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.created_at DESC LIMIT 200`);
+    return { threads: result.rows };
+  });
+
+  app.get('/v1/admin/support/:threadId', async (request) => {
+    await actor(request, 'admin');
+    const { threadId } = parse(z.object({ threadId: uuid }), request.params);
+    const thread = await pool.query('SELECT id,booking_id AS "bookingId",status FROM support_threads WHERE id=$1', [threadId]);
+    if (!thread.rows[0]) throw new ApiError(404, 'Support thread not found');
+    const messages = await pool.query('SELECT id,sender_kind AS "senderKind",message,created_at AS "createdAt" FROM support_messages WHERE thread_id=$1 ORDER BY created_at', [threadId]);
+    return { ...thread.rows[0], messages: messages.rows };
+  });
+
+  app.post('/v1/admin/support/:threadId/replies', async (request, reply) => {
+    const user = await actor(request, 'admin');
+    const { threadId } = parse(z.object({ threadId: uuid }), request.params);
+    const { message } = parse(z.object({ message: z.string().trim().min(5).max(4000) }), request.body);
+    const result = await transaction(async (client) => {
+      const thread = await client.query("SELECT id FROM support_threads WHERE id=$1 AND status='open' FOR UPDATE", [threadId]);
+      if (!thread.rowCount) throw new ApiError(404, 'Open support thread not found');
+      const created = await client.query<{ id: string }>(
+        "INSERT INTO support_messages (thread_id,sender_kind,sender_user_id,message) VALUES ($1,'admin',$2,$3) RETURNING id", [threadId, user.id, message]);
+      await audit(client, user.id, 'support.reply', 'support_thread', threadId, {});
+      return created.rows[0]!;
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.get('/v1/staff/hotels', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const result = await pool.query(`SELECT h.id,h.slug,h.name_ar AS "nameAr",h.name_en AS "nameEn",h.name_tr AS "nameTr",h.city
+      FROM user_hotel_assignments a JOIN hotels h ON h.id=a.hotel_id WHERE a.user_id=$1 ORDER BY h.slug`, [user.id]);
+    return { hotels: result.rows };
+  });
+
+  app.get('/v1/staff/hotels/:hotelId/room-types', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    await assigned(user.id, hotelId);
+    const result = await pool.query(`SELECT id,name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",
+      max_guests AS "maxGuests",is_active AS "isActive" FROM room_types WHERE hotel_id=$1 ORDER BY created_at,id`, [hotelId]);
+    return { roomTypes: result.rows };
+  });
+
+  app.put('/v1/staff/hotels/:hotelId/room-types/:roomTypeId/blocks/:stayDate', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const { hotelId, roomTypeId, stayDate } = parse(z.object({ hotelId: uuid, roomTypeId: uuid, stayDate: date }), request.params);
+    await assigned(user.id, hotelId);
+    const { blocked } = parse(z.object({ blocked: z.number().int().min(0).max(10000) }), request.body);
+    return setStaffBlock(user.id, hotelId, roomTypeId, stayDate, blocked);
+  });
+
+  app.get('/v1/staff/hotels/:hotelId/inventory', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    await assigned(user.id, hotelId);
+    const { from, to } = parse(z.object({ from: date, to: date }), request.query);
+    return hotelCalendar(hotelId, from, to, false);
+  });
+
+  app.get('/v1/staff/hotels/:hotelId/stays', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
+    const { date: stayDate, kind } = parse(z.object({ date, kind: z.enum(['arrivals', 'departures']) }), request.query);
+    return staffStays(user.id, hotelId, stayDate, kind);
+  });
+
+  app.post('/v1/staff/hotels/:hotelId/bookings/:bookingId/:action', async (request) => {
+    const user = await actor(request, 'hotel_staff');
+    const { hotelId, bookingId, action } = parse(z.object({ hotelId: uuid, bookingId: uuid, action: z.enum(['check-in', 'check-out', 'no-show']) }), request.params);
+    return changeStayStatus(user.id, hotelId, bookingId, action);
+  });
+
+  if (!isProduction) {
+    app.get('/v1/dev/status', async () => ({ paymentMode: 'mock-only', note: 'No card payments are processed. Mock confirmation requires a server-only development key.' }));
+    app.post('/v1/dev/mock-payments', async (request, reply) => {
+      const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30) }), request.body);
+      const idempotencyKey = request.headers['idempotency-key'];
+      if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
+      const devKey = request.headers['x-dev-mock-payment-key'];
+      const result = await mockConfirm({ ...input, idempotencyKey, devKey: typeof devKey === 'string' ? devKey : undefined });
+      return reply.code(result.reused ? 200 : 201).send(result);
+    });
+  }
+  return app;
+}
