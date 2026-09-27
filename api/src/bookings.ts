@@ -66,7 +66,7 @@ export async function customerBooking(bookingId: string, authorization: string |
       b.check_in::text AS "checkIn",b.check_out::text AS "checkOut",b.room_count AS rooms,b.guest_count AS guests,
       b.total_halalas AS "totalHalalas",b.status,h.name_en AS "hotelName",r.name_en AS "roomTypeName"
      FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
-     WHERE b.id=$1 AND b.access_token_hash=$2`, [bookingId, tokenHash(token)]);
+     WHERE b.id=$1 AND b.access_token_hash=$2 AND b.access_token_expires_at>now()`, [bookingId, tokenHash(token)]);
   if (!result.rows[0]) throw new ApiError(404, 'Booking not found');
   return result.rows[0];
 }
@@ -87,4 +87,20 @@ export async function supportThreadForCustomer(threadId: string, bookingId: stri
   if (!found.rows[0]) throw new ApiError(404, 'Support thread not found');
   const messages = await pool.query('SELECT id,sender_kind AS "senderKind",message,created_at AS "createdAt" FROM support_messages WHERE thread_id=$1 ORDER BY created_at', [threadId]);
   return { ...found.rows[0], messages: messages.rows };
+}
+
+export async function supportThreadsForCustomer(bookingId: string, authorization: string | undefined) {
+  await customerBooking(bookingId, authorization);
+  const result = await pool.query('SELECT id,status,created_at AS "createdAt" FROM support_threads WHERE booking_id=$1 ORDER BY created_at DESC', [bookingId]);
+  return { threads: result.rows };
+}
+
+export async function replyToSupportThread(threadId: string, bookingId: string, authorization: string | undefined, message: string) {
+  await customerBooking(bookingId, authorization);
+  return transaction(async client => {
+    const thread = await client.query("SELECT id FROM support_threads WHERE id=$1 AND booking_id=$2 AND status='open' FOR UPDATE", [threadId, bookingId]);
+    if (!thread.rowCount) throw new ApiError(404, 'Open support thread not found');
+    const created = await client.query<{ id: string }>("INSERT INTO support_messages (thread_id,sender_kind,message) VALUES ($1,'customer',$2) RETURNING id", [threadId, message]);
+    return { id: created.rows[0]!.id };
+  });
 }

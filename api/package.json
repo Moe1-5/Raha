@@ -12,9 +12,10 @@
     "migrate": "tsx src/cli/migrate.ts",
     "seed": "tsx src/cli/seed-hotels.ts",
     "bootstrap-admin": "tsx src/cli/bootstrap-admin.ts",
+    "seed:review": "tsx src/cli/seed-review.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test src/dates.test.ts src/security.test.ts src/operations.test.ts",
-    "test:integration": "tsx --test src/integration.test.ts"
+    "test:integration": "tsx --test src/integration.test.ts src/checkout.integration.test.ts"
   },
   "dependencies": {
     "fastify": "5.12.5",

@@ -2,6 +2,8 @@
 
 Mobile-first hotel marketing and reservation-request website built with React, TypeScript, Vite, Tailwind CSS, Lucide, and React Icons.
 
+The new local-only three-role reservation system lives in this worktree too. See [RESERVATION_SYSTEM.md](RESERVATION_SYSTEM.md) for the customer `/book`, Raha `/admin`, hotel `/staff`, API, demo setup, and live-launch gates. It is **not deployed**; online booking remains disabled on the published marketing site.
+
 ## Local development
 
 Requirements: Node.js 20.19 or newer.
@@ -26,7 +28,7 @@ Import this directory as a Vercel project. Vercel will use the included `vercel.
 - Output directory: `dist`
 - Framework: Vite
 
-The website is frontend-only and does not require environment secrets. If the primary WhatsApp number changes, add this public environment variable in Vercel:
+The currently published marketing website is frontend-only and does not require environment secrets. The local reservation backend in `api/` needs separate hosting and a database before deployment. If the primary WhatsApp number changes, add this public environment variable in Vercel:
 
 ```text
 VITE_WHATSAPP_NUMBER=966509530219

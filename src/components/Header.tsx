@@ -3,6 +3,8 @@ import { useState } from "react";
 import { languages, type Language } from "../i18n";
 import { Brand } from "./Brand";
 
+const reservationsEnabled = import.meta.env.VITE_ENABLE_RESERVATIONS === 'true' || (import.meta.env.DEV && import.meta.env.VITE_ENABLE_RESERVATIONS !== 'false');
+
 interface HeaderProps {
   language: Language;
   onLanguageChange: (language: Language) => void;
@@ -26,6 +28,7 @@ export function Header({ language, onLanguageChange, copy }: HeaderProps) {
     ["#about", copy.navAbout],
     ["#contact", copy.navContact]
   ];
+  const bookLabel = language === 'ar' ? 'الحجز المباشر' : language === 'tr' ? 'Online rezervasyon' : 'Book online';
 
   return (
     <>
@@ -66,6 +69,7 @@ export function Header({ language, onLanguageChange, copy }: HeaderProps) {
                 {label}
               </a>
             ))}
+            {reservationsEnabled && <a href="/book" className="rounded-full bg-[#196b51] px-4 py-2 text-white hover:bg-[#125540]">{bookLabel}</a>}
           </nav>
 
           <button
@@ -96,6 +100,7 @@ export function Header({ language, onLanguageChange, copy }: HeaderProps) {
                 {label}
               </a>
             ))}
+            {reservationsEnabled && <a href="/book" onClick={() => setOpen(false)} className="rounded-2xl bg-[#196b51] px-4 py-3 text-sm font-black text-white">{bookLabel}</a>}
           </nav>
         )}
       </header>

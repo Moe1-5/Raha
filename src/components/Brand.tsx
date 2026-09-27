@@ -1,10 +1,11 @@
 interface BrandProps {
   light?: boolean;
+  href?: string;
 }
 
-export function Brand({ light = false }: BrandProps) {
+export function Brand({ light = false, href = '#top' }: BrandProps) {
   return (
-    <a href="#top" className="inline-flex shrink-0 items-center gap-2" aria-label="Rihlat Al Raha and RFM Group">
+    <a href={href} className="inline-flex shrink-0 items-center gap-2" aria-label="Rihlat Al Raha and RFM Group">
       <span
         className={`block h-14 w-14 overflow-hidden rounded-2xl sm:h-16 sm:w-16 ${
           light ? "ring-1 ring-fawn/30" : "ring-1 ring-coffee/10"

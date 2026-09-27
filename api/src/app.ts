@@ -5,8 +5,9 @@ import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
 import { audit, availability, createHold, setInventory, setStaffBlock } from './inventory.js';
 import { hashPassword, randomToken, tokenHash, verifyPassword, verifyTotp, newTotpSecret } from './security.js';
-import { createSupportMessage, customerBooking, mockConfirm, supportThreadForCustomer } from './bookings.js';
+import { createSupportMessage, customerBooking, mockConfirm, replyToSupportThread, supportThreadForCustomer, supportThreadsForCustomer } from './bookings.js';
 import { adminBookings, changeStayStatus, hotelCalendar, staffStays } from './operations.js';
+import { checkoutStatus, createCheckout, fetchMoyasarPayment, mockCheckoutPayment, paymentMode, reconcilePayment, validWebhookSecret, verifyCheckoutClient } from './checkout.js';
 
 const uuid = z.uuid();
 const date = z.iso.date();
@@ -54,7 +55,7 @@ export function buildApp() {
     if (!origin) return;
     if (!allowedOrigins.includes(origin)) throw new ApiError(403, 'Origin not allowed');
     reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin')
-      .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key')
+      .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key, X-Checkout-Token')
       .header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
     if (request.method === 'OPTIONS') return reply.code(204).send();
   });
@@ -86,6 +87,45 @@ export function buildApp() {
     return reply.code(hold.reused ? 200 : 201).send(hold);
   });
 
+  app.get('/v1/checkout/config', async () => ({ mode: paymentMode() }));
+  app.post('/v1/checkout-sessions', async (request, reply) => {
+    const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30) }), request.body);
+    const idempotencyKey = request.headers['idempotency-key'];
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
+    const checkout = await createCheckout({ ...input, idempotencyKey });
+    return reply.code(checkout.reused ? 200 : 201).send(checkout);
+  });
+  app.get('/v1/checkout-sessions/:checkoutId', async (request) => {
+    const { checkoutId } = parse(z.object({ checkoutId: uuid }), request.params);
+    return checkoutStatus(checkoutId, request.headers['x-checkout-token'] as string | undefined);
+  });
+  app.post('/v1/checkout-sessions/:checkoutId/confirm', async (request) => {
+    if (paymentMode() !== 'moyasar') throw new ApiError(503, 'Moyasar is not configured');
+    const { checkoutId } = parse(z.object({ checkoutId: uuid }), request.params);
+    const { paymentId } = parse(z.object({ paymentId: z.string().uuid() }), request.body);
+    await verifyCheckoutClient(checkoutId, request.headers['x-checkout-token'] as string | undefined);
+    const payment = await fetchMoyasarPayment(paymentId);
+    if (payment.live !== (process.env.MOYASAR_LIVE === 'true')) throw new ApiError(409, 'Payment environment does not match');
+    return reconcilePayment(checkoutId, payment);
+  });
+  app.post('/v1/webhooks/moyasar', async (request) => {
+    if (paymentMode() !== 'moyasar') throw new ApiError(503, 'Moyasar is not configured');
+    const event = parse(z.object({ id: z.string(), type: z.string(), secret_token: z.string(), live: z.boolean(), data: z.object({ id: z.string().uuid() }) }), request.body);
+    if (!validWebhookSecret(event.secret_token)) throw new ApiError(401, 'Invalid webhook token');
+    if (event.live !== (process.env.MOYASAR_LIVE === 'true')) throw new ApiError(409, 'Payment environment does not match');
+    if (event.type !== 'payment_paid') return { ok: true, ignored: true };
+    const payment = await fetchMoyasarPayment(event.data.id);
+    if (payment.live !== event.live) throw new ApiError(409, 'Payment environment does not match');
+    const checkoutId = payment.metadata?.checkout_id;
+    if (typeof checkoutId !== 'string' || !uuid.safeParse(checkoutId).success) throw new ApiError(409, 'Payment checkout reference missing');
+    await reconcilePayment(checkoutId, payment);
+    return { ok: true };
+  });
+  if (!isProduction) app.post('/v1/dev/checkout-sessions/:checkoutId/complete', async (request) => {
+    const { checkoutId } = parse(z.object({ checkoutId: uuid }), request.params);
+    return mockCheckoutPayment(checkoutId, request.headers['x-checkout-token'] as string | undefined);
+  });
+
   app.get('/v1/bookings/:bookingId', async (request) => {
     const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
     return customerBooking(bookingId, request.headers.authorization);
@@ -97,6 +137,17 @@ export function buildApp() {
     return reply.code(201).send(await createSupportMessage(bookingId, request.headers.authorization, message));
   });
 
+  app.get('/v1/bookings/:bookingId/support', async (request) => {
+    const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
+    return supportThreadsForCustomer(bookingId, request.headers.authorization);
+  });
+
+  app.post('/v1/bookings/:bookingId/support/:threadId/replies', async (request, reply) => {
+    const { bookingId, threadId } = parse(z.object({ bookingId: uuid, threadId: uuid }), request.params);
+    const { message } = parse(z.object({ message: z.string().trim().min(5).max(4000) }), request.body);
+    return reply.code(201).send(await replyToSupportThread(threadId, bookingId, request.headers.authorization, message));
+  });
+
   app.get('/v1/bookings/:bookingId/support/:threadId', async (request) => {
     const { bookingId, threadId } = parse(z.object({ bookingId: uuid, threadId: uuid }), request.params);
     return supportThreadForCustomer(threadId, bookingId, request.headers.authorization);
@@ -104,6 +155,13 @@ export function buildApp() {
 
   app.post('/v1/auth/login', async (request) => {
     const input = parse(z.object({ email: z.email().max(254), password: z.string().min(1), totp: z.string().regex(/^\d{6}$/) }), request.body);
+    const subjectHash = tokenHash(input.email.trim().toLowerCase());
+    const attempts = await pool.query<{ attempts: number }>(`INSERT INTO auth_rate_limits (subject_hash,attempts,window_end)
+      VALUES ($1,1,now() + interval '15 minutes') ON CONFLICT (subject_hash) DO UPDATE SET
+      attempts=CASE WHEN auth_rate_limits.window_end<now() THEN 1 ELSE auth_rate_limits.attempts+1 END,
+      window_end=CASE WHEN auth_rate_limits.window_end<now() THEN now() + interval '15 minutes' ELSE auth_rate_limits.window_end END
+      RETURNING attempts`, [subjectHash]);
+    if (attempts.rows[0]!.attempts > 10) throw new ApiError(429, 'Too many login attempts. Try again later.');
     const user = await pool.query<{ id: string; email: string; role: Actor['role']; password_hash: string; totp_secret: string }>(
       `SELECT id,email,role,password_hash,totp_secret FROM users WHERE lower(email)=lower($1) AND is_active=true`, [input.email]);
     const found = user.rows[0];
@@ -111,6 +169,7 @@ export function buildApp() {
     const fallbackHash = 'scrypt:00000000000000000000000000000000:' + '0'.repeat(128);
     const passwordOk = await verifyPassword(input.password, found?.password_hash ?? fallbackHash);
     if (!found || !passwordOk || !verifyTotp(found.totp_secret, input.totp)) throw new ApiError(401, 'Invalid credentials');
+    await pool.query('DELETE FROM auth_rate_limits WHERE subject_hash=$1', [subjectHash]);
     const token = randomToken();
     await pool.query('INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now() + interval \'8 hours\')', [found.id, tokenHash(token)]);
     return { token, expiresInSeconds: 28800, user: { id: found.id, email: found.email, role: found.role } };
@@ -282,6 +341,53 @@ export function buildApp() {
     return { threads: result.rows };
   });
 
+  app.get('/v1/admin/payment-exceptions', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query(`SELECT e.id,e.reason,e.status,e.created_at AS "createdAt",e.resolution_note AS "resolutionNote",
+      c.id AS "checkoutId",c.guest_name AS "guestName",c.guest_email AS "guestEmail",p.provider_reference AS "paymentId",
+      p.amount_halalas AS "amountHalalas" FROM payment_exceptions e JOIN checkout_sessions c ON c.id=e.checkout_id
+      JOIN payment_attempts p ON p.id=e.payment_attempt_id ORDER BY (e.status='open') DESC,e.created_at DESC LIMIT 200`);
+    return { exceptions: result.rows };
+  });
+  app.post('/v1/admin/payment-exceptions/:exceptionId/resolve', async (request) => {
+    const user = await actor(request, 'admin');
+    const { exceptionId } = parse(z.object({ exceptionId: uuid }), request.params);
+    const { note } = parse(z.object({ note: z.string().trim().min(10).max(2000) }), request.body);
+    return transaction(async (client) => {
+      const result = await client.query(`UPDATE payment_exceptions SET status='resolved',resolution_note=$2,resolved_by=$3,resolved_at=now()
+        WHERE id=$1 AND status='open' RETURNING id`, [exceptionId, note, user.id]);
+      if (!result.rowCount) throw new ApiError(404, 'Open exception not found');
+      await audit(client, user.id, 'payment_exception.resolve', 'payment_exception', exceptionId, { note });
+      return { id: exceptionId, status: 'resolved' };
+    });
+  });
+  app.get('/v1/admin/settlements', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query(`SELECT s.id,s.booking_id AS "bookingId",s.hotel_id AS "hotelId",h.name_en AS "hotelName",
+      s.gross_halalas AS "grossHalalas",s.hotel_share_halalas AS "hotelShareHalalas",s.status,s.admin_note AS "adminNote"
+      FROM hotel_settlement_entries s JOIN hotels h ON h.id=s.hotel_id ORDER BY s.created_at DESC LIMIT 200`);
+    return { settlements: result.rows };
+  });
+  app.patch('/v1/admin/settlements/:settlementId', async (request) => {
+    const user = await actor(request, 'admin');
+    const { settlementId } = parse(z.object({ settlementId: uuid }), request.params);
+    const { hotelShareHalalas, status, note } = parse(z.object({ hotelShareHalalas: z.number().int().min(0).optional(), status: z.enum(['recorded','settled']), note: z.string().trim().min(5).max(2000) }), request.body);
+    return transaction(async (client) => {
+      const current = await client.query<{ gross_halalas: number; hotel_share_halalas: number | null; status: string }>(
+        'SELECT gross_halalas,hotel_share_halalas,status FROM hotel_settlement_entries WHERE id=$1 FOR UPDATE', [settlementId]);
+      const row = current.rows[0];
+      if (!row) throw new ApiError(404, 'Settlement not found');
+      const share = hotelShareHalalas ?? row.hotel_share_halalas;
+      if (share === null || share > row.gross_halalas) throw new ApiError(400, 'Hotel share must be set and cannot exceed gross');
+      if (row.status === 'settled') throw new ApiError(409, 'Settled entry is immutable');
+      const result = await client.query(`UPDATE hotel_settlement_entries SET hotel_share_halalas=$2,status=$3,admin_note=$4,
+        updated_by=$5,updated_at=now(),settled_at=CASE WHEN $3='settled' THEN now() ELSE NULL END WHERE id=$1
+        RETURNING id,status`, [settlementId, share, status, note, user.id]);
+      await audit(client, user.id, 'settlement.update', 'settlement', settlementId, { status, hotelShareHalalas: share, note });
+      return result.rows[0];
+    });
+  });
+
   app.get('/v1/admin/support/:threadId', async (request) => {
     await actor(request, 'admin');
     const { threadId } = parse(z.object({ threadId: uuid }), request.params);
@@ -304,6 +410,17 @@ export function buildApp() {
       return created.rows[0]!;
     });
     return reply.code(201).send(result);
+  });
+
+  app.post('/v1/admin/support/:threadId/close', async (request) => {
+    const user = await actor(request, 'admin');
+    const { threadId } = parse(z.object({ threadId: uuid }), request.params);
+    return transaction(async client => {
+      const changed = await client.query("UPDATE support_threads SET status='closed' WHERE id=$1 AND status='open' RETURNING id", [threadId]);
+      if (!changed.rowCount) throw new ApiError(404, 'Open support thread not found');
+      await audit(client, user.id, 'support.close', 'support_thread', threadId, {});
+      return { id: threadId, status: 'closed' };
+    });
   });
 
   app.get('/v1/staff/hotels', async (request) => {

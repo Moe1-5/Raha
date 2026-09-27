@@ -45,8 +45,10 @@ export async function availability(roomTypeId: string, checkIn: string, checkOut
     const occupancy = await counts(pool, roomTypeId, date);
     return { date, available: Math.max(0, inventory.allotment - inventory.staff_blocked - occupancy.held - occupancy.booked), priceHalalas: inventory.price_halalas };
   }));
-  const available = rows.every((row) => row.available >= rooms);
-  return { roomTypeId, checkIn, checkOut, rooms, available, totalHalalas: available ? rows.reduce((sum, row) => sum + (row.priceHalalas ?? 0) * rooms, 0) : null, nights: rows };
+  const enoughRooms = rows.every((row) => row.available >= rooms);
+  const total = rows.reduce((sum, row) => sum + (row.priceHalalas ?? 0) * rooms, 0);
+  const available = enoughRooms && total >= 100 && total <= 2_147_483_647;
+  return { roomTypeId, checkIn, checkOut, rooms, available, totalHalalas: available ? total : null, nights: rows };
 }
 
 export async function createHold(input: { roomTypeId: string; checkIn: string; checkOut: string; rooms: number; guests: number; idempotencyKey: string }) {
@@ -75,7 +77,8 @@ export async function createHold(input: { roomTypeId: string; checkIn: string; c
       prices.push(inventory.price_halalas);
     }
     const total = prices.reduce((sum, price) => sum + price * input.rooms, 0);
-    if (!Number.isSafeInteger(total)) throw new ApiError(400, 'Stay total exceeds supported range');
+    if (!Number.isSafeInteger(total) || total > 2_147_483_647) throw new ApiError(400, 'Stay total exceeds supported range');
+    if (total < 100) throw new ApiError(409, 'Online payment requires at least SAR 1.00');
     const inserted = await client.query<{ id: string; expires_at: Date }>(
       `INSERT INTO booking_holds (room_type_id, check_in, check_out, room_count, guest_count, total_halalas, expires_at, idempotency_key)
        VALUES ($1,$2,$3,$4,$5,$6,now() + interval '15 minutes',$7) RETURNING id,expires_at`,
