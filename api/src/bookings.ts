@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
-import { audit } from './inventory.js';
+import { audit, lockPaymentInventory } from './inventory.js';
 import { tokenHash } from './security.js';
 import { queueBookingNotice } from './notifications.js';
 
@@ -43,7 +43,8 @@ export async function mockConfirm(input: {
          FROM booking_holds WHERE id=$1 FOR UPDATE`, [input.holdId]);
     const hold = row.rows[0];
     if (!hold) throw new ApiError(404, 'Hold not found');
-    if (hold.status !== 'active' || hold.expires_at.getTime() <= Date.now()) throw new ApiError(409, 'Hold has expired or was already confirmed');
+    const unexpired = await lockPaymentInventory(client, hold.id, hold.room_type_id);
+    if (hold.status !== 'active' || !unexpired) throw new ApiError(409, 'Hold has expired or was already confirmed');
     const payment = await client.query<{ id: string }>(
       `INSERT INTO payment_attempts (hold_id,provider,provider_reference,amount_halalas,status,idempotency_key)
        VALUES ($1,'mock',$2,$3,'paid',$4) RETURNING id`, [hold.id, `mock-${hold.id}`, hold.total_halalas, input.idempotencyKey]);
@@ -70,7 +71,9 @@ export async function customerBooking(bookingId: string, authorization: string |
       b.check_in::text AS "checkIn",b.check_out::text AS "checkOut",b.room_count AS rooms,b.guest_count AS guests,
       b.total_halalas AS "totalHalalas",b.status,h.name_en AS "hotelName",r.name_en AS "roomTypeName"
      FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
-     WHERE b.id=$1 AND b.access_token_hash=$2 AND b.access_token_expires_at>now()`, [bookingId, tokenHash(token)]);
+     WHERE b.id=$1 AND ((b.access_token_hash=$2 AND b.access_token_expires_at>clock_timestamp()) OR
+       EXISTS(SELECT 1 FROM customer_sessions s JOIN customer_accounts c ON c.id=s.customer_id
+         WHERE s.token_hash=$2 AND s.expires_at>clock_timestamp() AND c.is_active=true AND c.id=b.customer_id))`, [bookingId, tokenHash(token)]);
   if (!result.rows[0]) throw new ApiError(404, 'Booking not found');
   return result.rows[0];
 }

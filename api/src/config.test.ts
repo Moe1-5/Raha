@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { serverHost, validateRuntimeConfiguration } from './config.js';
+import { serverHost, validateRuntimeConfiguration, moyasarKeysMatchMode } from './config.js';
 
 test('server binds to loopback locally and all interfaces in production by default', () => {
   assert.equal(serverHost('development', ''), '127.0.0.1');
@@ -26,4 +26,13 @@ test('invalid ports and non-origin browser allowlist entries are rejected', () =
     assert.throws(() => validateRuntimeConfiguration({ ALLOWED_ORIGINS: origin }), /ALLOWED_ORIGINS/);
   }
   assert.doesNotThrow(() => validateRuntimeConfiguration({ NODE_ENV: 'development', ALLOWED_ORIGINS: 'http://127.0.0.1:4175', PORT: '4100' }));
+});
+
+test('Moyasar test/live keys cannot be mixed or silently fall back to mock mode', () => {
+  const sandbox = { MOYASAR_SECRET_KEY: 'sk_test_fixture', MOYASAR_PUBLISHABLE_KEY: 'pk_test_fixture', MOYASAR_WEBHOOK_SECRET: 'fixture-only' };
+  assert.equal(moyasarKeysMatchMode(sandbox), true);
+  assert.equal(moyasarKeysMatchMode({ ...sandbox, MOYASAR_LIVE: 'true' }), false);
+  assert.throws(() => validateRuntimeConfiguration({ ...sandbox, MOYASAR_PUBLISHABLE_KEY: 'pk_live_fixture' }), /matching test\/live/);
+  assert.throws(() => validateRuntimeConfiguration({ MOYASAR_SECRET_KEY: 'sk_test_fixture' }), /Moyasar/);
+  assert.doesNotThrow(() => validateRuntimeConfiguration(sandbox));
 });

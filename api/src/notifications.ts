@@ -95,6 +95,8 @@ export async function deliverPendingEmails(sender: EmailSender = sendSmtpEmail, 
     WHERE state='sending' AND attempts>=6 AND locked_at<now()-interval '5 minutes'`);
   await pool.query(`DELETE FROM booking_access_recoveries WHERE ctid IN (
     SELECT ctid FROM booking_access_recoveries WHERE expires_at<now()-interval '1 day' LIMIT 100)`);
+  await pool.query(`DELETE FROM customer_access_challenges WHERE ctid IN (
+    SELECT ctid FROM customer_access_challenges WHERE expires_at<now()-interval '1 day' LIMIT 100)`);
   const totals = { sent: 0, failed: 0 };
   for (let i = 0; i < Math.min(Math.max(batchSize, 1), 50); i++) {
     const lease = randomUUID();

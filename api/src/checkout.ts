@@ -1,12 +1,14 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool, transaction, type Queryable } from './db.js';
 import { ApiError } from './errors.js';
-import { audit } from './inventory.js';
+import { audit, lockPaymentInventory } from './inventory.js';
 import { tokenHash } from './security.js';
 import { queueBookingNotice } from './notifications.js';
+import { z } from 'zod';
+import { moyasarKeysMatchMode } from './config.js';
 
 type Hold = { id: string; room_type_id: string; check_in: string; check_out: string; room_count: number; guest_count: number; total_halalas: number; status: string; expires_at: Date };
-type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number };
+type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number; customer_id: string | null };
 export type VerifiedPayment = { id: string; status: string; amount: number; currency: string; metadata?: Record<string, unknown> | null; live?: boolean };
 
 function secret(): string {
@@ -34,22 +36,27 @@ function matches(a: string | undefined, b: string | undefined): boolean {
 
 export function paymentMode(): 'moyasar' | 'mock' | 'unconfigured' {
   if (process.env.NODE_ENV === 'production' && (process.env.MOYASAR_LIVE !== 'true' || process.env.ENABLE_LIVE_BOOKING !== 'true')) return 'unconfigured';
-  if (process.env.MOYASAR_SECRET_KEY && process.env.MOYASAR_PUBLISHABLE_KEY && process.env.MOYASAR_WEBHOOK_SECRET) return 'moyasar';
+  if (moyasarKeysMatchMode()) return 'moyasar';
+  if (process.env.MOYASAR_SECRET_KEY || process.env.MOYASAR_PUBLISHABLE_KEY || process.env.MOYASAR_WEBHOOK_SECRET) return 'unconfigured';
   if (process.env.NODE_ENV !== 'production' && process.env.DEV_BROWSER_MOCK === 'true') return 'mock';
   return 'unconfigured';
 }
 
-export async function createCheckout(input: { holdId: string; guestName: string; guestEmail: string; guestPhone: string; idempotencyKey: string }) {
+export async function createCheckout(input: { holdId: string; guestName: string; guestEmail: string; guestPhone: string; idempotencyKey: string; customerId?: string }) {
   if (paymentMode() === 'unconfigured') throw new ApiError(503, 'Online checkout is not configured');
   secret();
   return transaction(async (client) => {
+    if (input.customerId) {
+      const customer = await client.query('SELECT id FROM customer_accounts WHERE id=$1 AND is_active=true AND lower(email)=lower($2) FOR SHARE', [input.customerId, input.guestEmail.trim()]);
+      if (!customer.rowCount) throw new ApiError(401, 'Active customer account with matching email required');
+    }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 2))', [input.idempotencyKey]);
-    const previous = await client.query<{ id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; expires_at: Date; total_halalas: number; status: string }>(
-      `SELECT c.id,c.hold_id,c.guest_name,c.guest_email,c.guest_phone,c.expires_at,h.total_halalas,c.status
+    const previous = await client.query<{ id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; expires_at: Date; total_halalas: number; status: string; customer_id: string | null }>(
+      `SELECT c.id,c.hold_id,c.guest_name,c.guest_email,c.guest_phone,c.expires_at,h.total_halalas,c.status,c.customer_id
        FROM checkout_sessions c JOIN booking_holds h ON h.id=c.hold_id WHERE c.idempotency_key=$1`, [input.idempotencyKey]);
     if (previous.rows[0]) {
       const row = previous.rows[0];
-      if (row.hold_id !== input.holdId || row.guest_name !== input.guestName || row.guest_email !== input.guestEmail || row.guest_phone !== input.guestPhone) throw new ApiError(409, 'Idempotency key already used for another checkout');
+      if (row.hold_id !== input.holdId || row.guest_name !== input.guestName || row.guest_email !== input.guestEmail || row.guest_phone !== input.guestPhone || row.customer_id !== (input.customerId ?? null)) throw new ApiError(409, 'Idempotency key already used for another checkout');
       return publicCheckout(row, true);
     }
     const hold = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
@@ -60,9 +67,9 @@ export async function createCheckout(input: { holdId: string; guestName: string;
     if (row.total_halalas < 100) throw new ApiError(409, 'Online payment requires at least SAR 1.00');
     const id = randomUUID();
     await client.query(
-      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at]);
+      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null]);
     return publicCheckout({ id, expires_at: row.expires_at, total_halalas: row.total_halalas, status: 'pending' }, false);
   });
 }
@@ -76,12 +83,25 @@ function publicCheckout(row: { id: string; expires_at: Date; total_halalas: numb
 export async function fetchMoyasarPayment(id: string): Promise<VerifiedPayment> {
   const key = process.env.MOYASAR_SECRET_KEY;
   if (paymentMode() !== 'moyasar' || !key) throw new ApiError(503, 'Moyasar is not configured');
-  const response = await fetch(`https://api.moyasar.com/v1/payments/${encodeURIComponent(id)}`, {
-    headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}` }, signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new ApiError(502, 'Could not verify payment with provider');
-  const payment = await response.json() as VerifiedPayment;
-  if (!payment || payment.id !== id) throw new ApiError(502, 'Payment verification failed');
-  return payment;
+  if (!z.uuid().safeParse(id).success) throw new ApiError(400, 'Invalid provider payment reference');
+  try {
+    const response = await fetch(`https://api.moyasar.com/v1/payments/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}` },
+      redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new ApiError(502, 'Could not verify payment with provider');
+    // Fetch Payment does not document a live field; environment isolation comes
+    // from matching API key prefixes. Keep only reconciliation fields, never
+    // the card source/tokens returned by the provider.
+    const parsed = z.object({ id: z.uuid(), status: z.enum(['initiated','paid','authorized','failed','refunded','captured','voided','verified','expired']),
+      amount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), currency: z.string().regex(/^[A-Z]{3}$/),
+      metadata: z.record(z.string(), z.unknown()).nullish(), live: z.boolean().optional() }).safeParse(await response.json());
+    if (!parsed.success || parsed.data.id !== id) throw new ApiError(502, 'Payment verification failed');
+    if (parsed.data.live !== undefined && parsed.data.live !== (process.env.MOYASAR_LIVE === 'true')) throw new ApiError(409, 'Payment environment does not match');
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502, 'Could not verify payment with provider');
+  }
 }
 
 export async function reconcilePayment(checkoutId: string, payment: VerifiedPayment) {
@@ -102,6 +122,7 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     const holdResult = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [checkout.hold_id]);
     const hold = holdResult.rows[0]!;
+    const unexpired = await lockPaymentInventory(client, hold.id, hold.room_type_id, checkout.expires_at);
     const attempt = await client.query<{ id: string }>(`INSERT INTO payment_attempts
       (hold_id,checkout_id,provider,provider_reference,amount_halalas,status,idempotency_key)
       VALUES ($1,$2,'moyasar',$3,$4,'paid',$5) RETURNING id`,
@@ -110,7 +131,7 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     if (payment.amount !== hold.total_halalas) reason = 'amount_mismatch';
     else if (payment.currency?.toUpperCase() !== 'SAR') reason = 'currency_mismatch';
     else if (checkout.status !== 'pending' || hold.status !== 'active') reason = 'duplicate_payment';
-    else if (checkout.expires_at.getTime() <= Date.now() || hold.expires_at.getTime() <= Date.now()) reason = 'expired_hold';
+    else if (!unexpired) reason = 'expired_hold';
     if (reason) {
       await client.query(`INSERT INTO payment_exceptions (checkout_id,payment_attempt_id,reason) VALUES ($1,$2,$3)`, [checkoutId, attempt.rows[0]!.id, reason]);
       await client.query("UPDATE checkout_sessions SET status='manual_review' WHERE id=$1 AND status='pending'", [checkoutId]);
@@ -121,10 +142,10 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     const bookingId = bookingIdResult.rows[0]!.id;
     const accessToken = derivedToken('booking', bookingId);
     await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,
-      room_count,guest_count,total_halalas,status,access_token_hash)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12)`, [bookingId, hold.id, hold.room_type_id,
+      room_count,guest_count,total_halalas,status,access_token_hash,customer_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13)`, [bookingId, hold.id, hold.room_type_id,
       checkout.guest_name, checkout.guest_email, checkout.guest_phone, hold.check_in, hold.check_out, hold.room_count,
-      hold.guest_count, hold.total_halalas, tokenHash(accessToken)]);
+      hold.guest_count, hold.total_halalas, tokenHash(accessToken), checkout.customer_id]);
     await client.query('INSERT INTO booking_nights (booking_id,stay_date,price_halalas) SELECT $1,stay_date,price_halalas FROM hold_nights WHERE hold_id=$2', [bookingId, hold.id]);
     await client.query("UPDATE booking_holds SET status='converted' WHERE id=$1", [hold.id]);
     await client.query("UPDATE checkout_sessions SET status='confirmed',booking_id=$2 WHERE id=$1", [checkoutId, bookingId]);
@@ -168,13 +189,14 @@ export async function mockCheckoutPayment(checkoutId: string, token: string | un
     const hold = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [row.hold_id]);
     const h = hold.rows[0]!;
-    if (row.status !== 'pending' || h.status !== 'active' || h.expires_at.getTime() <= Date.now()) throw new ApiError(409, 'Checkout expired');
+    const unexpired = await lockPaymentInventory(client, h.id, h.room_type_id, row.expires_at);
+    if (row.status !== 'pending' || h.status !== 'active' || !unexpired) throw new ApiError(409, 'Checkout expired');
     const bookingId = (await client.query<{ id: string }>('SELECT gen_random_uuid() AS id')).rows[0]!.id;
     const accessToken = derivedToken('booking', bookingId);
     await client.query(`INSERT INTO payment_attempts (hold_id,checkout_id,provider,provider_reference,amount_halalas,status,idempotency_key)
       VALUES ($1,$2,'mock',$3,$4,'paid',$5)`, [h.id, checkoutId, `demo-${checkoutId}`, h.total_halalas, `demo:${checkoutId}`]);
-    await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,room_count,guest_count,total_halalas,status,access_token_hash)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12)`, [bookingId, h.id, h.room_type_id, row.guest_name, row.guest_email, row.guest_phone, h.check_in, h.check_out, h.room_count, h.guest_count, h.total_halalas, tokenHash(accessToken)]);
+    await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,room_count,guest_count,total_halalas,status,access_token_hash,customer_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13)`, [bookingId, h.id, h.room_type_id, row.guest_name, row.guest_email, row.guest_phone, h.check_in, h.check_out, h.room_count, h.guest_count, h.total_halalas, tokenHash(accessToken), row.customer_id]);
     await client.query('INSERT INTO booking_nights (booking_id,stay_date,price_halalas) SELECT $1,stay_date,price_halalas FROM hold_nights WHERE hold_id=$2', [bookingId, h.id]);
     await client.query("UPDATE booking_holds SET status='converted' WHERE id=$1", [h.id]);
     await client.query("UPDATE checkout_sessions SET status='confirmed',booking_id=$2 WHERE id=$1", [checkoutId, bookingId]);

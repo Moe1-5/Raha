@@ -93,15 +93,36 @@ export async function setInventory(actorId: string, roomTypeId: string, date: st
   if (!Number.isInteger(allotment) || allotment < 0 || allotment > 10000 || !Number.isSafeInteger(priceHalalas) || priceHalalas < 0) throw new ApiError(400, 'Invalid allotment or price');
   return transaction(async (client) => {
     await roomStatus(client, roomTypeId);
-    await client.query(`INSERT INTO inventory_days (room_type_id,stay_date,allotment,price_halalas)
-      VALUES ($1,$2,0,0) ON CONFLICT DO NOTHING`, [roomTypeId, date]);
-    const current = await night(client, roomTypeId, date, true);
-    if (!current) throw new ApiError(500, 'Inventory creation failed');
-    const occupancy = await counts(client, roomTypeId, date);
-    if (allotment < current.staff_blocked + occupancy.held + occupancy.booked) throw new ApiError(409, 'Allotment cannot be lower than blocked, held, and booked rooms');
-    await client.query('UPDATE inventory_days SET allotment=$3,price_halalas=$4,updated_at=now() WHERE room_type_id=$1 AND stay_date=$2', [roomTypeId, date, allotment, priceHalalas]);
-    await audit(client, actorId, 'inventory.set', 'room_type', roomTypeId, { date, allotment, priceHalalas });
-    return { roomTypeId, date, allotment, priceHalalas, blocked: current.staff_blocked };
+    return setInventoryDay(client, actorId, roomTypeId, date, allotment, priceHalalas);
+  });
+}
+
+async function setInventoryDay(client: PoolClient, actorId: string, roomTypeId: string, date: string, allotment: number, priceHalalas: number) {
+  await client.query(`INSERT INTO inventory_days (room_type_id,stay_date,allotment,price_halalas)
+    VALUES ($1,$2,0,0) ON CONFLICT DO NOTHING`, [roomTypeId, date]);
+  const current = await night(client, roomTypeId, date, true);
+  if (!current) throw new ApiError(500, 'Inventory creation failed');
+  const occupancy = await counts(client, roomTypeId, date);
+  if (allotment < current.staff_blocked + occupancy.held + occupancy.booked) throw new ApiError(409, 'Allotment cannot be lower than blocked, held, and booked rooms');
+  await client.query('UPDATE inventory_days SET allotment=$3,price_halalas=$4,updated_at=now() WHERE room_type_id=$1 AND stay_date=$2', [roomTypeId, date, allotment, priceHalalas]);
+  await audit(client, actorId, 'inventory.set', 'room_type', roomTypeId, { date, allotment, priceHalalas });
+  return { roomTypeId, date, allotment, priceHalalas, blocked: current.staff_blocked };
+}
+
+export async function setInventoryRange(actorId: string, roomTypeId: string, from: string, to: string, allotment: number, priceHalalas: number) {
+  validateDay(from); validateDay(to);
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const count = (Date.parse(`${to}T00:00:00Z`) - start) / 86_400_000 + 1;
+  if (!Number.isInteger(count) || count < 1 || count > 90) throw new ApiError(400, 'Inventory range must contain 1–90 days');
+  if (!Number.isInteger(allotment) || allotment < 0 || allotment > 10000 || !Number.isSafeInteger(priceHalalas) || priceHalalas < 0 || priceHalalas > 1_000_000_000) throw new ApiError(400, 'Invalid allotment or price');
+  return transaction(async client => {
+    await roomStatus(client, roomTypeId);
+    const days = [];
+    for (let index = 0; index < count; index++) {
+      const date = new Date(start + index * 86_400_000).toISOString().slice(0, 10);
+      days.push(await setInventoryDay(client, actorId, roomTypeId, date, allotment, priceHalalas));
+    }
+    return { roomTypeId, from, to, days };
   });
 }
 
@@ -123,6 +144,16 @@ export async function setStaffBlock(actorId: string, hotelId: string, roomTypeId
 
 export async function audit(client: PoolClient, actorId: string | null, action: string, targetType: string, targetId: string, details: object) {
   await client.query('INSERT INTO audit_events (actor_user_id, action, target_type, target_id, details) VALUES ($1,$2,$3,$4,$5)', [actorId, action, targetType, targetId, JSON.stringify(details)]);
+}
+
+export async function lockPaymentInventory(client: PoolClient, holdId: string, roomTypeId: string, checkoutExpiry?: Date): Promise<boolean> {
+  // Payment conversion must take the same ordered inventory locks as new
+  // holds/blocks. Recheck expiry only AFTER any lock wait, using database time.
+  await client.query(`SELECT i.stay_date FROM inventory_days i JOIN hold_nights n ON n.stay_date=i.stay_date
+    WHERE n.hold_id=$1 AND i.room_type_id=$2 ORDER BY i.stay_date FOR UPDATE OF i`, [holdId, roomTypeId]);
+  const result = await client.query<{ unexpired: boolean }>(`SELECT expires_at>clock_timestamp()
+    AND ($2::timestamptz IS NULL OR $2>clock_timestamp()) AS unexpired FROM booking_holds WHERE id=$1`, [holdId, checkoutExpiry ?? null]);
+  return result.rows[0]?.unexpired === true;
 }
 
 function validateDay(date: string) {

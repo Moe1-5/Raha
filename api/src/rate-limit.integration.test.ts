@@ -1,7 +1,10 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { consumePublicRateLimit } from './rate-limit.js';
+import { pool } from './db.js';
+
+after(async () => { await pool.end(); });
 
 test('public rate limits count requests atomically and return a retry interval', async () => {
   const uniqueTestIp = `198.51.100.${randomUUID()}`;

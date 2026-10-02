@@ -3,15 +3,17 @@ import { z } from 'zod';
 import { allowedOrigins, isProduction, trustedProxyAddresses } from './config.js';
 import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
-import { audit, availability, createHold, setInventory, setStaffBlock } from './inventory.js';
+import { audit, availability, createHold, setInventory, setInventoryRange, setStaffBlock } from './inventory.js';
 import { hashPassword, randomToken, tokenHash, verifyPassword, verifyTotp, newTotpSecret } from './security.js';
 import { createSupportMessage, customerBooking, mockConfirm, replyToSupportThread, supportThreadForCustomer, supportThreadsForCustomer } from './bookings.js';
-import { adminBookings, changeStayStatus, hotelCalendar, staffStays } from './operations.js';
+import { adminBookings, adminBookingDetail, adminReport, changeStayStatus, hotelCalendar, staffStays } from './operations.js';
 import { checkoutStatus, createCheckout, fetchMoyasarPayment, mockCheckoutPayment, paymentMode, reconcilePayment, validWebhookSecret, verifyCheckoutClient } from './checkout.js';
 import { consumePublicRateLimit } from './rate-limit.js';
 import { requestBookingRecovery, recoverBookingAccess } from './booking-recovery.js';
 import { queueBookingNotice } from './notifications.js';
 import { changeAccountPassword, resetStaffCredentials } from './account-credentials.js';
+import { customerIdentity, requestCustomerAccess, verifyCustomerAccess, claimGuestBooking } from './customer-accounts.js';
+import { pageFields, pageResult } from './pagination.js';
 
 const uuid = z.uuid();
 const date = z.iso.date();
@@ -67,7 +69,7 @@ export function buildApp() {
     if (!origin) return;
     if (!allowedOrigins.includes(origin)) throw new ApiError(403, 'Origin not allowed');
     reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin')
-      .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key, X-Checkout-Token')
+      .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key, X-Checkout-Token, X-Booking-Token')
       .header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
     if (request.method === 'OPTIONS') return reply.code(204).send();
   });
@@ -106,22 +108,25 @@ export function buildApp() {
     const rateLimit = await consumePublicRateLimit('checkout_session', request.ip, 12, 60 * 60);
     if (!rateLimit.allowed) return reply.header('Retry-After', String(rateLimit.retryAfterSeconds)).code(429).send({ error: 'Too many checkout attempts. Please wait before trying again.' });
     const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30) }), request.body);
+    const customer = request.headers.authorization ? await customerIdentity(request.headers.authorization) : undefined;
+    if (customer && customer.email.toLowerCase() !== input.guestEmail.trim().toLowerCase()) throw new ApiError(400, 'Use the signed-in customer email for this booking');
     const idempotencyKey = request.headers['idempotency-key'];
     if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
-    const checkout = await createCheckout({ ...input, idempotencyKey });
+    const checkout = await createCheckout({ ...input, idempotencyKey, customerId: customer?.id });
     return reply.code(checkout.reused ? 200 : 201).send(checkout);
   });
   app.get('/v1/checkout-sessions/:checkoutId', async (request) => {
     const { checkoutId } = parse(z.object({ checkoutId: uuid }), request.params);
     return checkoutStatus(checkoutId, request.headers['x-checkout-token'] as string | undefined);
   });
-  app.post('/v1/checkout-sessions/:checkoutId/confirm', async (request) => {
+  app.post('/v1/checkout-sessions/:checkoutId/confirm', async (request, reply) => {
     if (paymentMode() !== 'moyasar') throw new ApiError(503, 'Moyasar is not configured');
     const { checkoutId } = parse(z.object({ checkoutId: uuid }), request.params);
     const { paymentId } = parse(z.object({ paymentId: z.string().uuid() }), request.body);
     await verifyCheckoutClient(checkoutId, request.headers['x-checkout-token'] as string | undefined);
+    const limit = await consumePublicRateLimit('payment_verify', request.ip, 60, 60 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many payment verification attempts. Please try again later.' });
     const payment = await fetchMoyasarPayment(paymentId);
-    if (payment.live !== (process.env.MOYASAR_LIVE === 'true')) throw new ApiError(409, 'Payment environment does not match');
     return reconcilePayment(checkoutId, payment);
   });
   app.post('/v1/webhooks/moyasar', async (request) => {
@@ -131,7 +136,6 @@ export function buildApp() {
     if (event.live !== (process.env.MOYASAR_LIVE === 'true')) throw new ApiError(409, 'Payment environment does not match');
     if (event.type !== 'payment_paid') return { ok: true, ignored: true };
     const payment = await fetchMoyasarPayment(event.data.id);
-    if (payment.live !== event.live) throw new ApiError(409, 'Payment environment does not match');
     const checkoutId = payment.metadata?.checkout_id;
     if (typeof checkoutId !== 'string' || !uuid.safeParse(checkoutId).success) throw new ApiError(409, 'Payment checkout reference missing');
     await reconcilePayment(checkoutId, payment);
@@ -155,6 +159,46 @@ export function buildApp() {
     const { recoveryId, code } = parse(z.object({ recoveryId: uuid, code: z.string().regex(/^\d{8}$/) }), request.body);
     reply.header('Cache-Control', 'no-store');
     return recoverBookingAccess(recoveryId, code);
+  });
+
+  app.post('/v1/customer-access/requests', async (request, reply) => {
+    const limit = await consumePublicRateLimit('customer_access_request', request.ip, 5, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many sign-in requests. Please try again later.' });
+    const { email } = parse(z.object({ email: z.email().max(254) }), request.body);
+    return reply.code(202).send(await requestCustomerAccess(email));
+  });
+
+  app.post('/v1/customer-access/verify', async (request, reply) => {
+    const limit = await consumePublicRateLimit('customer_access_verify', request.ip, 20, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many sign-in attempts. Please try again later.' });
+    const { challengeId, code } = parse(z.object({ challengeId: uuid, code: z.string().regex(/^\d{8}$/) }), request.body);
+    return verifyCustomerAccess(challengeId, code);
+  });
+
+  app.get('/v1/customer/me', async request => ({ customer: { ...await customerIdentity(request.headers.authorization), role: 'customer' } }));
+  app.post('/v1/customer/logout', async request => {
+    const customer = await customerIdentity(request.headers.authorization);
+    const { allSessions } = parse(z.object({ allSessions: z.boolean().default(false) }), request.body ?? {});
+    if (allSessions) await pool.query('DELETE FROM customer_sessions WHERE customer_id=$1', [customer.id]);
+    else await pool.query('DELETE FROM customer_sessions WHERE token_hash=$1', [tokenHash(request.headers.authorization!.slice(7))]);
+    return { ok: true };
+  });
+  app.get('/v1/customer/bookings', async request => {
+    const customer = await customerIdentity(request.headers.authorization);
+    const page = parse(z.object(pageFields), request.query);
+    const result = await pool.query(`SELECT b.id,b.status,b.check_in::text AS "checkIn",b.check_out::text AS "checkOut",
+      b.room_count AS rooms,b.guest_count AS guests,b.total_halalas AS "totalHalalas",b.created_at AS "createdAt",
+      h.name_en AS "hotelName",r.name_en AS "roomTypeName"
+      FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
+      WHERE b.customer_id=$1 ORDER BY b.created_at DESC,b.id DESC LIMIT $2 OFFSET $3`, [customer.id, page.limit + 1, page.offset]);
+    return pageResult('bookings', result.rows, page);
+  });
+  app.post('/v1/customer/bookings/:bookingId/claim', async request => {
+    const customer = await customerIdentity(request.headers.authorization);
+    const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
+    const bookingToken = request.headers['x-booking-token'];
+    if (typeof bookingToken !== 'string') throw new ApiError(401, 'X-Booking-Token is required to claim a guest booking');
+    return claimGuestBooking(customer.id, bookingId, bookingToken);
   });
 
   app.get('/v1/bookings/:bookingId', async (request) => {
@@ -248,12 +292,15 @@ export function buildApp() {
   app.patch('/v1/admin/hotels/:hotelId', async (request) => {
     const user = await actor(request, 'admin');
     const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
-    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    const input = parse(z.object({ ...names, slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80), city: z.enum(['makkah','madinah']), isActive: z.boolean() }).partial().refine(value => Object.keys(value).length > 0, 'Provide a field to update'), request.body);
     return transaction(async (client) => {
-      const changed = await client.query('UPDATE hotels SET is_active=$2 WHERE id=$1 RETURNING id', [hotelId, isActive]);
+      const changed = await client.query(`UPDATE hotels SET is_active=COALESCE($2,is_active),name_ar=COALESCE($3,name_ar),
+        name_en=COALESCE($4,name_en),name_tr=COALESCE($5,name_tr),slug=COALESCE($6,slug),city=COALESCE($7,city)
+        WHERE id=$1 RETURNING id,is_active AS "isActive",name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",slug,city`,
+      [hotelId, input.isActive ?? null, input.nameAr ?? null, input.nameEn ?? null, input.nameTr ?? null, input.slug ?? null, input.city ?? null]);
       if (!changed.rowCount) throw new ApiError(404, 'Hotel not found');
-      await audit(client, user.id, 'hotel.active', 'hotel', hotelId, { isActive });
-      return { id: hotelId, isActive };
+      await audit(client, user.id, 'hotel.update', 'hotel', hotelId, input);
+      return changed.rows[0];
     });
   });
 
@@ -282,12 +329,15 @@ export function buildApp() {
   app.patch('/v1/admin/room-types/:roomTypeId', async (request) => {
     const user = await actor(request, 'admin');
     const { roomTypeId } = parse(z.object({ roomTypeId: uuid }), request.params);
-    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    const input = parse(z.object({ ...names, maxGuests: z.number().int().min(1).max(20), isActive: z.boolean() }).partial().refine(value => Object.keys(value).length > 0, 'Provide a field to update'), request.body);
     return transaction(async (client) => {
-      const changed = await client.query('UPDATE room_types SET is_active=$2 WHERE id=$1 RETURNING id', [roomTypeId, isActive]);
+      const changed = await client.query(`UPDATE room_types SET is_active=COALESCE($2,is_active),name_ar=COALESCE($3,name_ar),
+        name_en=COALESCE($4,name_en),name_tr=COALESCE($5,name_tr),max_guests=COALESCE($6,max_guests)
+        WHERE id=$1 RETURNING id,is_active AS "isActive",name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",max_guests AS "maxGuests"`,
+      [roomTypeId, input.isActive ?? null, input.nameAr ?? null, input.nameEn ?? null, input.nameTr ?? null, input.maxGuests ?? null]);
       if (!changed.rowCount) throw new ApiError(404, 'Room type not found');
-      await audit(client, user.id, 'room_type.active', 'room_type', roomTypeId, { isActive });
-      return { id: roomTypeId, isActive };
+      await audit(client, user.id, 'room_type.update', 'room_type', roomTypeId, input);
+      return changed.rows[0];
     });
   });
 
@@ -307,11 +357,12 @@ export function buildApp() {
 
   app.get('/v1/admin/bookings', async (request) => {
     await actor(request, 'admin');
-    const { from, to, hotelId, status } = parse(z.object({
+    const { from, to, hotelId, status, limit, offset } = parse(z.object({
       from: date, to: date, hotelId: uuid.optional(),
+      ...pageFields,
       status: z.enum(['confirmed', 'checked_in', 'checked_out', 'no_show']).optional()
     }), request.query);
-    return adminBookings(from, to, hotelId, status);
+    return adminBookings(from, to, hotelId, status, { limit, offset });
   });
 
   app.post('/v1/auth/password', async (request, reply) => {
@@ -323,6 +374,51 @@ export function buildApp() {
     const input = parse(z.object({ currentPassword: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/), newPassword: z.string().min(16).max(200) }), request.body);
     reply.header('Cache-Control', 'no-store');
     return changeAccountPassword(user.id, input.currentPassword, input.totp, input.newPassword);
+  });
+
+  app.put('/v1/admin/room-types/:roomTypeId/inventory', async request => {
+    const user = await actor(request, 'admin');
+    const { roomTypeId } = parse(z.object({ roomTypeId: uuid }), request.params);
+    const input = parse(z.object({ from: date, to: date, allotment: z.number().int().min(0).max(10000), priceHalalas: z.number().int().min(0).max(1_000_000_000) }), request.body);
+    return setInventoryRange(user.id, roomTypeId, input.from, input.to, input.allotment, input.priceHalalas);
+  });
+
+  app.get('/v1/admin/bookings/:bookingId', async request => {
+    await actor(request, 'admin');
+    const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
+    return adminBookingDetail(bookingId);
+  });
+  app.get('/v1/admin/reports', async request => {
+    await actor(request, 'admin');
+    const { from, to, hotelId } = parse(z.object({ from: date, to: date, hotelId: uuid.optional() }), request.query);
+    return adminReport(from, to, hotelId);
+  });
+
+  app.get('/v1/admin/customers', async request => {
+    await actor(request, 'admin');
+    const page = parse(z.object(pageFields), request.query);
+    const result = await pool.query('SELECT id,email,is_active AS "isActive",created_at AS "createdAt" FROM customer_accounts ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2', [page.limit + 1, page.offset]);
+    return pageResult('customers', result.rows, page);
+  });
+  app.patch('/v1/admin/customers/:customerId', async request => {
+    const user = await actor(request, 'admin');
+    const { customerId } = parse(z.object({ customerId: uuid }), request.params);
+    const { isActive } = parse(z.object({ isActive: z.boolean() }), request.body);
+    return transaction(async client => {
+      const identity = await client.query<{ email: string }>('SELECT email FROM customer_accounts WHERE id=$1', [customerId]);
+      if (!identity.rows[0]) throw new ApiError(404, 'Customer not found');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,5))', [identity.rows[0].email.toLowerCase()]);
+      const changed = await client.query<{ email: string }>('UPDATE customer_accounts SET is_active=$2 WHERE id=$1 RETURNING id,email', [customerId, isActive]);
+      if (!changed.rowCount) throw new ApiError(404, 'Customer not found');
+      if (!isActive) {
+        await client.query('DELETE FROM customer_sessions WHERE customer_id=$1', [customerId]);
+        await client.query('UPDATE customer_access_challenges SET consumed_at=now() WHERE email=lower($1) AND consumed_at IS NULL', [changed.rows[0]!.email]);
+        await client.query(`UPDATE email_outbox SET state='failed',encrypted_payload=NULL,lease_token=NULL,last_error_code='ACCOUNT_DISABLED'
+          WHERE kind='customer_access' AND recipient=lower($1) AND state<>'sent'`, [changed.rows[0]!.email]);
+      }
+      await audit(client, user.id, 'customer.active', 'customer', customerId, { isActive });
+      return { id: customerId, isActive };
+    });
   });
 
   app.post('/v1/admin/staff/:staffId/reset-credentials', async (request, reply) => {
@@ -355,11 +451,12 @@ export function buildApp() {
 
   app.get('/v1/admin/staff', async (request) => {
     await actor(request, 'admin');
+    const page = parse(z.object(pageFields), request.query);
     const result = await pool.query(`SELECT u.id,u.email,u.is_active AS "isActive",u.created_at AS "createdAt",
       COALESCE(array_agg(a.hotel_id) FILTER (WHERE a.hotel_id IS NOT NULL),'{}') AS "hotelIds"
       FROM users u LEFT JOIN user_hotel_assignments a ON a.user_id=u.id
-      WHERE u.role='hotel_staff' GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200`);
-    return { staff: result.rows };
+      WHERE u.role='hotel_staff' GROUP BY u.id ORDER BY u.created_at DESC,u.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset]);
+    return pageResult('staff', result.rows, page);
   });
 
   app.patch('/v1/admin/staff/:staffId', async (request) => {
@@ -391,30 +488,34 @@ export function buildApp() {
 
   app.get('/v1/admin/audit', async (request) => {
     await actor(request, 'admin');
-    const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }), request.query);
+    const page = parse(z.object({ ...pageFields, limit: pageFields.limit.default(50) }), request.query);
     const result = await pool.query(`SELECT a.id,a.action,a.target_type AS "targetType",a.target_id AS "targetId",
       a.details,a.created_at AS "createdAt",u.email AS "actorEmail"
-      FROM audit_events a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT $1`, [limit]);
-    return { events: result.rows };
+      FROM audit_events a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset]);
+    return pageResult('events', result.rows, page);
   });
 
   app.get('/v1/admin/support', async (request) => {
     await actor(request, 'admin');
+    const { status, ...page } = parse(z.object({ ...pageFields, status: z.enum(['open','closed']).optional() }), request.query);
     const result = await pool.query(`SELECT t.id,t.booking_id AS "bookingId",t.status,t.created_at AS "createdAt",
       b.guest_name AS "guestName",b.guest_email AS "guestEmail",h.name_en AS "hotelName"
       FROM support_threads t JOIN bookings b ON b.id=t.booking_id
       JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
-      ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.created_at DESC LIMIT 200`);
-    return { threads: result.rows };
+      WHERE ($3::text IS NULL OR t.status=$3)
+      ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.created_at DESC,t.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, status ?? null]);
+    return pageResult('threads', result.rows, page);
   });
 
   app.get('/v1/admin/payment-exceptions', async (request) => {
     await actor(request, 'admin');
+    const { status, ...page } = parse(z.object({ ...pageFields, status: z.enum(['open','resolved']).optional() }), request.query);
     const result = await pool.query(`SELECT e.id,e.reason,e.status,e.created_at AS "createdAt",e.resolution_note AS "resolutionNote",
       c.id AS "checkoutId",c.guest_name AS "guestName",c.guest_email AS "guestEmail",p.provider_reference AS "paymentId",
       p.amount_halalas AS "amountHalalas" FROM payment_exceptions e JOIN checkout_sessions c ON c.id=e.checkout_id
-      JOIN payment_attempts p ON p.id=e.payment_attempt_id ORDER BY (e.status='open') DESC,e.created_at DESC LIMIT 200`);
-    return { exceptions: result.rows };
+      JOIN payment_attempts p ON p.id=e.payment_attempt_id WHERE ($3::text IS NULL OR e.status=$3)
+      ORDER BY (e.status='open') DESC,e.created_at DESC,e.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, status ?? null]);
+    return pageResult('exceptions', result.rows, page);
   });
   app.post('/v1/admin/payment-exceptions/:exceptionId/resolve', async (request) => {
     const user = await actor(request, 'admin');
@@ -430,10 +531,12 @@ export function buildApp() {
   });
   app.get('/v1/admin/settlements', async (request) => {
     await actor(request, 'admin');
+    const { status, hotelId, ...page } = parse(z.object({ ...pageFields, status: z.enum(['pending','recorded','settled']).optional(), hotelId: uuid.optional() }), request.query);
     const result = await pool.query(`SELECT s.id,s.booking_id AS "bookingId",s.hotel_id AS "hotelId",h.name_en AS "hotelName",
       s.gross_halalas AS "grossHalalas",s.hotel_share_halalas AS "hotelShareHalalas",s.status,s.admin_note AS "adminNote"
-      FROM hotel_settlement_entries s JOIN hotels h ON h.id=s.hotel_id ORDER BY s.created_at DESC LIMIT 200`);
-    return { settlements: result.rows };
+      FROM hotel_settlement_entries s JOIN hotels h ON h.id=s.hotel_id WHERE ($3::text IS NULL OR s.status=$3) AND ($4::uuid IS NULL OR s.hotel_id=$4)
+      ORDER BY s.created_at DESC,s.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, status ?? null, hotelId ?? null]);
+    return pageResult('settlements', result.rows, page);
   });
   app.patch('/v1/admin/settlements/:settlementId', async (request) => {
     const user = await actor(request, 'admin');
@@ -494,10 +597,11 @@ export function buildApp() {
 
   app.get('/v1/admin/notifications', async (request) => {
     await actor(request, 'admin');
+    const { state, ...page } = parse(z.object({ ...pageFields, state: z.enum(['pending','sending','sent','failed']).optional() }), request.query);
     const result = await pool.query(`SELECT id,kind,recipient,state,attempts,last_error_code AS "lastErrorCode",
       available_at AS "availableAt",expires_at AS "expiresAt",sent_at AS "sentAt",created_at AS "createdAt"
-      FROM email_outbox ORDER BY created_at DESC LIMIT 200`);
-    return { notifications: result.rows };
+      FROM email_outbox WHERE ($3::text IS NULL OR state=$3) ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, state ?? null]);
+    return pageResult('notifications', result.rows, page);
   });
 
   app.post('/v1/admin/notifications/:notificationId/retry', async (request) => {
@@ -547,8 +651,8 @@ export function buildApp() {
   app.get('/v1/staff/hotels/:hotelId/stays', async (request) => {
     const user = await actor(request, 'hotel_staff');
     const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
-    const { date: stayDate, kind } = parse(z.object({ date, kind: z.enum(['arrivals', 'departures']) }), request.query);
-    return staffStays(user.id, hotelId, stayDate, kind);
+    const { date: stayDate, kind, limit, offset } = parse(z.object({ date, kind: z.enum(['arrivals', 'departures']), ...pageFields }), request.query);
+    return staffStays(user.id, hotelId, stayDate, kind, { limit, offset });
   });
 
   app.post('/v1/staff/hotels/:hotelId/bookings/:bookingId/:action', async (request) => {

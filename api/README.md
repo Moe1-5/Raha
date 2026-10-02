@@ -2,12 +2,14 @@
 
 See [the reservation system guide](../RESERVATION_SYSTEM.md) for setup, roles, local demo, checkout, and launch gates. The API is not deployed yet and is not included in the Vercel frontend deployment; it must be hosted separately.
 
+The agreed reservation backend is implemented for local frontend integration. See [the frontend API handoff](FRONTEND_HANDOFF.md). Real-provider verification and hosting operations are separate launch gates, not completed by the local test suite.
+
 The API is TypeScript/Fastify with PostgreSQL migrations in `migrations/`. Main routes are in `src/app.ts`:
 
 - Public: hotel catalog, live availability, 15-minute idempotent holds, checkout sessions, and verified Moyasar callback/webhook handling.
-- Customer: private booking lookup and in-app support conversation. No self-service cancellation.
+- Customer: guest checkout or optional passwordless email account, own booking list, secure guest-booking claim, private booking lookup and in-app support conversation. No self-service cancellation.
 - Email: encrypted persistent outbox for confirmations, support-update notices and single-use guest recovery codes. SMTP delivery retries up to six times; admin can inspect delivery status and retry eligible failed messages.
-- Raha admin: hotels, room types, nightly inventory/rates, staff and assignments, bookings, support, audit, payment exceptions, and a manual hotel-settlement ledger.
+- Raha admin: editable multilingual hotel/room catalog, nightly inventory/rates (including atomic date ranges), staff and assignments, customer account activation, booking details, Saudi-date financial summaries, support, audit, payment exceptions, and a manual hotel-settlement ledger.
 - Hotel staff: assigned hotels only, inventory blocks, arrivals/departures, check-in/check-out/no-show. No payment or admin access.
 - Abuse controls: database-backed per-IP windows allow 30 holds per 15 minutes, 12 checkout starts per hour, 12 support messages per hour, and 20 admin login attempts per 15 minutes; admin login also has a per-email limit. A 429 response includes `Retry-After`. Before deployment behind a proxy, set `TRUSTED_PROXY_ADDRESSES` to the hosting platform's exact proxy IPs/CIDRs so Fastify resolves `request.ip` safely; never enable trust for arbitrary proxies.
 
@@ -36,3 +38,35 @@ Run the API with `EMAIL_WORKER_ENABLED=true` to deliver queued mail, or schedule
 `POST /v1/admin/staff/:staffId/reset-credentials` requires an admin session and `{ adminPassword, adminTotp, newPassword, resetTotp, note }`. The admin must reauthenticate, not merely present a session. With `resetTotp=true`, the response returns a new authenticator secret once; share it with verified staff through a secure channel. With `false`, the existing authenticator stays unchanged. Staff sessions are revoked, but hotel assignments and active/inactive status are preserved. This endpoint cannot reset another admin. Credential changes share a limit of ten attempts per acting account per 15 minutes plus the authentication network limit. Changes are audited without passwords or authenticator secrets; configured email receives a generic security notice only.
 
 For a locked-out admin, the server operator can set `ADMIN_EMAIL`, a fresh `ADMIN_PASSWORD`, and `ADMIN_RECOVERY_CONFIRM_EMAIL` matching the exact target, then run `pnpm recover-admin:built` (or `pnpm recover-admin` locally). This resets only an existing active admin, revokes every session and prints the new authenticator secret/URI once. Run from a private terminal, store the secret securely and clear those environment variables afterwards. There is no public admin-reset endpoint. The account-management frontend still needs controls for these operations.
+
+## Optional customer accounts
+
+Guest checkout remains available without an account. `POST /v1/customer-access/requests` accepts `{ email }` and returns a generic `202` plus `challengeId`. When SMTP is configured, a single-use eight-digit code is sent through the encrypted outbox. It expires in 15 minutes and permits five wrong attempts. Requests are limited to five per IP and three per email per 15 minutes; verification allows 20 per IP per 15 minutes. Disabled accounts return the same generic request response without sending a code. Without configured email, account sign-in returns `503`; guest checkout remains available.
+
+`POST /v1/customer-access/verify` accepts `{ challengeId, code }` and returns `{ token, expiresInSeconds: 28800, customer: { id, email, role: "customer" } }`. This creates an account only after email verification. Tokens are stored hashed. Concurrent verification has one winner; success consumes all outstanding codes for that email. `GET /v1/customer/me`, `GET /v1/customer/bookings` and `POST /v1/customer/logout` use this bearer session. Logout accepts `{ allSessions: false }` (default) or `true` to revoke every customer session.
+
+Send the customer bearer session when creating a checkout to attach its eventual booking to that customer. The guest email must match the verified account. Existing guest bookings are **not** automatically exposed by matching email: `POST /v1/customer/bookings/:bookingId/claim` requires both the customer bearer session and the valid private guest credential in `X-Booking-Token`, with a matching verified email. Existing booking-detail/support endpoints accept either that booking's guest credential or its owning customer's active session. Admin/staff sessions are separate. Account revocation does not revoke independent guest booking credentials.
+
+`GET /v1/admin/customers` lists account metadata. `PATCH /v1/admin/customers/:customerId` accepts `{ isActive }`; disabling consumes pending codes, erases queued sign-in email bodies, revokes sessions and records an audit event. Reactivation cannot revive an old code. There is no customer payment cancellation endpoint.
+
+## Catalog, inventory and reporting
+
+Admin hotel updates accept any nonempty subset of `nameAr`, `nameEn`, `nameTr`, `slug`, `city` (`makkah`/`madinah`) and `isActive`. Room-type updates accept the names, `maxGuests` and `isActive`. Changing room capacity applies to future holds, not accepted guest counts.
+
+`PUT /v1/admin/room-types/:roomTypeId/inventory` accepts `{ from, to, allotment, priceHalalas }`. Endpoints are **inclusive**, with at most 90 days. All dates update in one transaction; if any date conflicts with held/booked/blocked rooms, the whole request fails with `409`, including rollback of its audit events. Single-day updates remain available. Prices are integer halalas per room per night, frozen in each hold.
+
+`GET /v1/admin/bookings/:bookingId` provides guest details, quoted nights, payment references and the manual settlement entry, without credential hashes or provider card-source data. `GET /v1/admin/reports?from=YYYY-MM-DD&to=YYYY-MM-DD&hotelId=...` reports confirmed booking gross and manually allocated/settled hotel shares. Dates mean **booking creation in Asia/Riyadh**, not stay dates or bank settlement dates; missing hotel shares are counted explicitly. It is an operational summary, not bank reconciliation, a tax invoice or a transfer instruction. Demo figures remain demo figures.
+
+Booking/customer/staff lists, audit events, support threads, notification metadata, exceptions, settlements and staff arrivals/departures accept `limit` (1–200, default 200) and `offset` (0–1,000,000, default 0). Responses preserve their collection property and add `{ pagination: { limit, offset, hasMore, nextOffset } }`. Filters apply before pagination. Ordering is deterministic but offsets can shift with new records; refresh the first page for live dashboards.
+
+## Verified payment adapter
+
+Configured `sk_test_`/`pk_test_` or `sk_live_`/`pk_live_` prefixes must agree with `MOYASAR_LIVE`; partial/mixed configuration fails closed. Browser confirmations require the checkout token and allow 60 provider lookups per IP per hour. Webhooks authenticate the secret and envelope mode before server-side retrieval. Neither path trusts a submitted payment status, amount or metadata. Network failures/malformed provider responses return generic `502` errors, without upstream error details.
+
+Moyasar's [Fetch Payment](https://docs.moyasar.com/api/payments/02-fetch-payment) response does not document a required `live` field. The adapter relies on [matching API-key environments](https://docs.moyasar.com/api/authentication); an optional `live` field must also match. The [webhook envelope](https://docs.moyasar.com/api/other/webhooks/webhook-reference) supplies its own mode. Only minimal reconciliation fields are retained; card-source objects/tokens are discarded. Confirmation takes the same ordered inventory locks as new holds and rechecks expiry using database time **after lock waits**. Late paid callbacks go to manual review rather than overbooking released inventory.
+
+## Local verification — 2026-10-03
+
+TypeScript check/build, 12 unit tests and nine PostgreSQL integration tests passed against disposable UTF-8 databases. Coverage includes concurrent inventory/credential/migration operations, customer-code replay/expiry/limits, cross-customer access, secure guest claims, session revocation, date-range rollback/reporting, payment-expiry lock waits, encrypted notification/recovery delivery and simulated Moyasar transport/webhooks. Integration files run serially to isolate workers sharing the test email queue.
+
+The rebuilt Node 22 container passed built-migration and production-mode HTTP smoke checks: healthy PostgreSQL connection, non-root runtime, no development tooling, authenticated private endpoints, allowed-origin enforcement, no mock route and real checkout disabled. A PostgreSQL custom-format backup restored to another disposable database with matching migration/booking/customer/audit counts and Arabic text. No backend has been deployed. Real merchant/card/3-D Secure tests and real email-provider delivery still require the client's credentials. See [the operations checklist](OPERATIONS.md) before launch.

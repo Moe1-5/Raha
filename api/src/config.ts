@@ -17,6 +17,13 @@ export const host = serverHost();
 export const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean);
 export const trustedProxyAddresses = (process.env.TRUSTED_PROXY_ADDRESSES ?? '').split(',').map((address) => address.trim()).filter(Boolean);
 
+export function moyasarKeysMatchMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const mode = env.MOYASAR_LIVE === 'true' ? 'live' : 'test';
+  return !!env.MOYASAR_SECRET_KEY?.startsWith(`sk_${mode}_`) && env.MOYASAR_SECRET_KEY.length > 8
+    && !!env.MOYASAR_PUBLISHABLE_KEY?.startsWith(`pk_${mode}_`) && env.MOYASAR_PUBLISHABLE_KEY.length > 8
+    && !!env.MOYASAR_WEBHOOK_SECRET;
+}
+
 export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): void {
   const configuredPort = Number(env.PORT ?? 4100);
   if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65535) throw new Error('PORT must be an integer from 1 to 65535');
@@ -25,6 +32,9 @@ export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.en
     try { url = new URL(origin); } catch { throw new Error('ALLOWED_ORIGINS must contain valid HTTP(S) origins'); }
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('ALLOWED_ORIGINS must contain origins without paths, credentials or trailing slashes');
     if (env.NODE_ENV === 'production' && url.protocol !== 'https:') throw new Error('Production browser origins must use HTTPS');
+  }
+  if ((env.MOYASAR_SECRET_KEY || env.MOYASAR_PUBLISHABLE_KEY || env.MOYASAR_WEBHOOK_SECRET) && !moyasarKeysMatchMode(env)) {
+    throw new Error('Moyasar requires matching test/live secret and publishable keys plus a webhook secret');
   }
   if (env.NODE_ENV !== 'production') return;
   if (!env.BOOKING_ACCESS_SECRET || env.BOOKING_ACCESS_SECRET.length < 32) throw new Error('Production requires a private BOOKING_ACCESS_SECRET of at least 32 characters');

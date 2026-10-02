@@ -22,7 +22,7 @@
     "seed:review": "tsx src/cli/seed-review.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test src/config.test.ts src/dates.test.ts src/security.test.ts src/operations.test.ts",
-    "test:integration": "tsx --test src/integration.test.ts src/checkout.integration.test.ts src/rate-limit.integration.test.ts src/recovery.integration.test.ts src/credentials.integration.test.ts src/migrations.integration.test.ts"
+    "test:integration": "tsx --test --test-concurrency=1 src/integration.test.ts src/checkout.integration.test.ts src/rate-limit.integration.test.ts src/recovery.integration.test.ts src/credentials.integration.test.ts src/migrations.integration.test.ts src/completion.integration.test.ts"
   },
   "dependencies": {
     "fastify": "5.12.5",
