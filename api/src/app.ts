@@ -1,6 +1,6 @@
 import Fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { allowedOrigins, isProduction } from './config.js';
+import { allowedOrigins, isProduction, trustedProxyAddresses } from './config.js';
 import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
 import { audit, availability, createHold, setInventory, setStaffBlock } from './inventory.js';
@@ -8,6 +8,10 @@ import { hashPassword, randomToken, tokenHash, verifyPassword, verifyTotp, newTo
 import { createSupportMessage, customerBooking, mockConfirm, replyToSupportThread, supportThreadForCustomer, supportThreadsForCustomer } from './bookings.js';
 import { adminBookings, changeStayStatus, hotelCalendar, staffStays } from './operations.js';
 import { checkoutStatus, createCheckout, fetchMoyasarPayment, mockCheckoutPayment, paymentMode, reconcilePayment, validWebhookSecret, verifyCheckoutClient } from './checkout.js';
+import { consumePublicRateLimit } from './rate-limit.js';
+import { requestBookingRecovery, recoverBookingAccess } from './booking-recovery.js';
+import { queueBookingNotice } from './notifications.js';
+import { changeAccountPassword, resetStaffCredentials } from './account-credentials.js';
 
 const uuid = z.uuid();
 const date = z.iso.date();
@@ -41,16 +45,24 @@ async function assigned(actorId: string, hotelId: string): Promise<void> {
 }
 
 export function buildApp() {
-  const app = Fastify({ logger: true, bodyLimit: 64 * 1024, trustProxy: false });
+  const app = Fastify({ logger: true, bodyLimit: 64 * 1024, trustProxy: trustedProxyAddresses.length ? trustedProxyAddresses : false });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ApiError) return reply.code(error.statusCode).send({ error: error.message });
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') return reply.code(409).send({ error: 'Record already exists' });
+    if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
+      // Parser errors can contain fragments of submitted credentials. Keep
+      // their response generic and do not log the rejected request body.
+      const message = error.statusCode === 413 ? 'Request body is too large'
+        : error.statusCode === 415 ? 'Unsupported content type' : 'Invalid request';
+      return reply.code(error.statusCode).send({ error: message });
+    }
     app.log.error(error);
     return reply.code(500).send({ error: 'Internal server error' });
   });
 
   app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer');
     const origin = request.headers.origin;
     if (!origin) return;
     if (!allowedOrigins.includes(origin)) throw new ApiError(403, 'Origin not allowed');
@@ -80,6 +92,8 @@ export function buildApp() {
   });
 
   app.post('/v1/holds', async (request, reply) => {
+    const rateLimit = await consumePublicRateLimit('booking_hold', request.ip, 30, 15 * 60);
+    if (!rateLimit.allowed) return reply.header('Retry-After', String(rateLimit.retryAfterSeconds)).code(429).send({ error: 'Too many booking attempts. Please wait before trying again.' });
     const input = parse(z.object({ roomTypeId: uuid, checkIn: date, checkOut: date, rooms: z.number().int().min(1).max(10), guests: z.number().int().min(1).max(50) }), request.body);
     const idempotencyKey = request.headers['idempotency-key'];
     if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
@@ -89,6 +103,8 @@ export function buildApp() {
 
   app.get('/v1/checkout/config', async () => ({ mode: paymentMode() }));
   app.post('/v1/checkout-sessions', async (request, reply) => {
+    const rateLimit = await consumePublicRateLimit('checkout_session', request.ip, 12, 60 * 60);
+    if (!rateLimit.allowed) return reply.header('Retry-After', String(rateLimit.retryAfterSeconds)).code(429).send({ error: 'Too many checkout attempts. Please wait before trying again.' });
     const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30) }), request.body);
     const idempotencyKey = request.headers['idempotency-key'];
     if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 16 || idempotencyKey.length > 128) throw new ApiError(400, 'Idempotency-Key header must be 16–128 characters');
@@ -126,12 +142,29 @@ export function buildApp() {
     return mockCheckoutPayment(checkoutId, request.headers['x-checkout-token'] as string | undefined);
   });
 
+  app.post('/v1/booking-access/requests', async (request, reply) => {
+    const limit = await consumePublicRateLimit('recovery_request', request.ip, 5, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many recovery requests. Please try again later.' });
+    const { bookingId, email } = parse(z.object({ bookingId: uuid, email: z.email().max(254) }), request.body);
+    return reply.code(202).send(await requestBookingRecovery(bookingId, email));
+  });
+
+  app.post('/v1/booking-access/verify', async (request, reply) => {
+    const limit = await consumePublicRateLimit('recovery_verify', request.ip, 20, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many recovery attempts. Please try again later.' });
+    const { recoveryId, code } = parse(z.object({ recoveryId: uuid, code: z.string().regex(/^\d{8}$/) }), request.body);
+    reply.header('Cache-Control', 'no-store');
+    return recoverBookingAccess(recoveryId, code);
+  });
+
   app.get('/v1/bookings/:bookingId', async (request) => {
     const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
     return customerBooking(bookingId, request.headers.authorization);
   });
 
   app.post('/v1/bookings/:bookingId/support', async (request, reply) => {
+    const rateLimit = await consumePublicRateLimit('support_message', request.ip, 12, 60 * 60);
+    if (!rateLimit.allowed) return reply.header('Retry-After', String(rateLimit.retryAfterSeconds)).code(429).send({ error: 'Too many support messages. Please wait before trying again.' });
     const { bookingId } = parse(z.object({ bookingId: uuid }), request.params);
     const { message } = parse(z.object({ message: z.string().trim().min(5).max(4000) }), request.body);
     return reply.code(201).send(await createSupportMessage(bookingId, request.headers.authorization, message));
@@ -143,6 +176,8 @@ export function buildApp() {
   });
 
   app.post('/v1/bookings/:bookingId/support/:threadId/replies', async (request, reply) => {
+    const limit = await consumePublicRateLimit('support_message', request.ip, 12, 60 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many support messages. Please try again later.' });
     const { bookingId, threadId } = parse(z.object({ bookingId: uuid, threadId: uuid }), request.params);
     const { message } = parse(z.object({ message: z.string().trim().min(5).max(4000) }), request.body);
     return reply.code(201).send(await replyToSupportThread(threadId, bookingId, request.headers.authorization, message));
@@ -153,26 +188,35 @@ export function buildApp() {
     return supportThreadForCustomer(threadId, bookingId, request.headers.authorization);
   });
 
-  app.post('/v1/auth/login', async (request) => {
+  app.post('/v1/auth/login', async (request, reply) => {
     const input = parse(z.object({ email: z.email().max(254), password: z.string().min(1), totp: z.string().regex(/^\d{6}$/) }), request.body);
+    const networkLimit = await consumePublicRateLimit('admin_login', request.ip, 20, 15 * 60);
+    if (!networkLimit.allowed) return reply.header('Retry-After', String(networkLimit.retryAfterSeconds)).code(429)
+      .send({ error: `Too many login attempts from this network. Try again in ${networkLimit.retryAfterSeconds} seconds.` });
     const subjectHash = tokenHash(input.email.trim().toLowerCase());
-    const attempts = await pool.query<{ attempts: number }>(`INSERT INTO auth_rate_limits (subject_hash,attempts,window_end)
+    const attempts = await pool.query<{ attempts: number; retry_after_seconds: number }>(`INSERT INTO auth_rate_limits (subject_hash,attempts,window_end)
       VALUES ($1,1,now() + interval '15 minutes') ON CONFLICT (subject_hash) DO UPDATE SET
-      attempts=CASE WHEN auth_rate_limits.window_end<now() THEN 1 ELSE auth_rate_limits.attempts+1 END,
-      window_end=CASE WHEN auth_rate_limits.window_end<now() THEN now() + interval '15 minutes' ELSE auth_rate_limits.window_end END
-      RETURNING attempts`, [subjectHash]);
-    if (attempts.rows[0]!.attempts > 10) throw new ApiError(429, 'Too many login attempts. Try again later.');
-    const user = await pool.query<{ id: string; email: string; role: Actor['role']; password_hash: string; totp_secret: string }>(
-      `SELECT id,email,role,password_hash,totp_secret FROM users WHERE lower(email)=lower($1) AND is_active=true`, [input.email]);
-    const found = user.rows[0];
-    // Password check still runs for unknown users to reduce account enumeration by timing.
-    const fallbackHash = 'scrypt:00000000000000000000000000000000:' + '0'.repeat(128);
-    const passwordOk = await verifyPassword(input.password, found?.password_hash ?? fallbackHash);
-    if (!found || !passwordOk || !verifyTotp(found.totp_secret, input.totp)) throw new ApiError(401, 'Invalid credentials');
-    await pool.query('DELETE FROM auth_rate_limits WHERE subject_hash=$1', [subjectHash]);
-    const token = randomToken();
-    await pool.query('INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now() + interval \'8 hours\')', [found.id, tokenHash(token)]);
-    return { token, expiresInSeconds: 28800, user: { id: found.id, email: found.email, role: found.role } };
+      attempts=CASE WHEN auth_rate_limits.window_end<=now() THEN 1 ELSE LEAST(auth_rate_limits.attempts+1,11) END,
+      window_end=CASE WHEN auth_rate_limits.window_end<=now() THEN now() + interval '15 minutes' ELSE auth_rate_limits.window_end END
+      RETURNING attempts,GREATEST(1,CEIL(EXTRACT(EPOCH FROM window_end-now())))::integer AS retry_after_seconds`, [subjectHash]);
+    if (attempts.rows[0]!.attempts > 10) return reply.header('Retry-After', String(attempts.rows[0]!.retry_after_seconds)).code(429)
+      .send({ error: 'Too many login attempts. Try again later.' });
+    // Serialize session creation with password/TOTP resets so old credentials
+    // cannot issue a new session after a concurrent reset has committed.
+    reply.header('Cache-Control', 'no-store');
+    return transaction(async client => {
+      const user = await client.query<{ id: string; email: string; role: Actor['role']; password_hash: string; totp_secret: string }>(
+        `SELECT id,email,role,password_hash,totp_secret FROM users WHERE lower(email)=lower($1) AND is_active=true FOR UPDATE`, [input.email]);
+      const found = user.rows[0];
+      // Password check still runs for unknown users to reduce account enumeration by timing.
+      const fallbackHash = 'scrypt:00000000000000000000000000000000:' + '0'.repeat(128);
+      const passwordOk = await verifyPassword(input.password, found?.password_hash ?? fallbackHash);
+      if (!found || !passwordOk || !verifyTotp(found.totp_secret, input.totp)) throw new ApiError(401, 'Invalid credentials');
+      await client.query('DELETE FROM auth_rate_limits WHERE subject_hash=$1', [subjectHash]);
+      const token = randomToken();
+      await client.query('INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now() + interval \'8 hours\')', [found.id, tokenHash(token)]);
+      return { token, expiresInSeconds: 28800, user: { id: found.id, email: found.email, role: found.role } };
+    });
   });
 
   app.get('/v1/auth/me', async (request) => ({ user: await actor(request) }));
@@ -268,6 +312,29 @@ export function buildApp() {
       status: z.enum(['confirmed', 'checked_in', 'checked_out', 'no_show']).optional()
     }), request.query);
     return adminBookings(from, to, hotelId, status);
+  });
+
+  app.post('/v1/auth/password', async (request, reply) => {
+    const user = await actor(request);
+    const limit = await consumePublicRateLimit('admin_login', request.ip, 20, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many authentication attempts. Please try again later.' });
+    const accountLimit = await consumePublicRateLimit('credential_reauth', user.id, 10, 15 * 60);
+    if (!accountLimit.allowed) return reply.header('Retry-After', String(accountLimit.retryAfterSeconds)).code(429).send({ error: 'Too many credential changes. Please try again later.' });
+    const input = parse(z.object({ currentPassword: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/), newPassword: z.string().min(16).max(200) }), request.body);
+    reply.header('Cache-Control', 'no-store');
+    return changeAccountPassword(user.id, input.currentPassword, input.totp, input.newPassword);
+  });
+
+  app.post('/v1/admin/staff/:staffId/reset-credentials', async (request, reply) => {
+    const user = await actor(request, 'admin');
+    const limit = await consumePublicRateLimit('admin_login', request.ip, 20, 15 * 60);
+    if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many authentication attempts. Please try again later.' });
+    const accountLimit = await consumePublicRateLimit('credential_reauth', user.id, 10, 15 * 60);
+    if (!accountLimit.allowed) return reply.header('Retry-After', String(accountLimit.retryAfterSeconds)).code(429).send({ error: 'Too many credential changes. Please try again later.' });
+    const { staffId } = parse(z.object({ staffId: uuid }), request.params);
+    const input = parse(z.object({ adminPassword: z.string().min(1).max(200), adminTotp: z.string().regex(/^\d{6}$/), newPassword: z.string().min(16).max(200), resetTotp: z.boolean().default(false), note: z.string().trim().min(5).max(2000) }), request.body);
+    reply.header('Cache-Control', 'no-store');
+    return resetStaffCredentials({ ...input, adminId: user.id, staffId });
   });
 
   app.post('/v1/admin/staff', async (request, reply) => {
@@ -407,6 +474,8 @@ export function buildApp() {
       const created = await client.query<{ id: string }>(
         "INSERT INTO support_messages (thread_id,sender_kind,sender_user_id,message) VALUES ($1,'admin',$2,$3) RETURNING id", [threadId, user.id, message]);
       await audit(client, user.id, 'support.reply', 'support_thread', threadId, {});
+      const booking = await client.query<{ booking_id: string }>('SELECT booking_id FROM support_threads WHERE id=$1', [threadId]);
+      await queueBookingNotice(client, booking.rows[0]!.booking_id, 'support_reply', created.rows[0]!.id);
       return created.rows[0]!;
     });
     return reply.code(201).send(result);
@@ -420,6 +489,26 @@ export function buildApp() {
       if (!changed.rowCount) throw new ApiError(404, 'Open support thread not found');
       await audit(client, user.id, 'support.close', 'support_thread', threadId, {});
       return { id: threadId, status: 'closed' };
+    });
+  });
+
+  app.get('/v1/admin/notifications', async (request) => {
+    await actor(request, 'admin');
+    const result = await pool.query(`SELECT id,kind,recipient,state,attempts,last_error_code AS "lastErrorCode",
+      available_at AS "availableAt",expires_at AS "expiresAt",sent_at AS "sentAt",created_at AS "createdAt"
+      FROM email_outbox ORDER BY created_at DESC LIMIT 200`);
+    return { notifications: result.rows };
+  });
+
+  app.post('/v1/admin/notifications/:notificationId/retry', async (request) => {
+    const user = await actor(request, 'admin');
+    const { notificationId } = parse(z.object({ notificationId: uuid }), request.params);
+    return transaction(async client => {
+      const result = await client.query(`UPDATE email_outbox SET state='pending',attempts=0,available_at=now(),lease_token=NULL,last_error_code=NULL
+        WHERE id=$1 AND state='failed' AND encrypted_payload IS NOT NULL AND (expires_at IS NULL OR expires_at>now()) RETURNING id`, [notificationId]);
+      if (!result.rowCount) throw new ApiError(409, 'Notification is not eligible for retry');
+      await audit(client, user.id, 'notification.retry', 'notification', notificationId, {});
+      return { id: notificationId, state: 'pending' };
     });
   });
 

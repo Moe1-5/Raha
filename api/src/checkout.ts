@@ -1,8 +1,9 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { pool, transaction } from './db.js';
+import { pool, transaction, type Queryable } from './db.js';
 import { ApiError } from './errors.js';
 import { audit } from './inventory.js';
 import { tokenHash } from './security.js';
+import { queueBookingNotice } from './notifications.js';
 
 type Hold = { id: string; room_type_id: string; check_in: string; check_out: string; room_count: number; guest_count: number; total_halalas: number; status: string; expires_at: Date };
 type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number };
@@ -16,6 +17,12 @@ function secret(): string {
 
 function derivedToken(kind: string, id: string): string {
   return createHmac('sha256', secret()).update(`${kind}:${id}`).digest('base64url');
+}
+
+async function originalBookingAccess(client: Queryable, bookingId: string) {
+  const candidate = derivedToken('booking', bookingId);
+  const result = await client.query(`SELECT 1 FROM bookings WHERE id=$1 AND access_token_hash=$2 AND access_token_expires_at>now()`, [bookingId, tokenHash(candidate)]);
+  return { accessToken: result.rowCount ? candidate : undefined, accessRecoveryRequired: !result.rowCount };
 }
 
 function matches(a: string | undefined, b: string | undefined): boolean {
@@ -89,7 +96,8 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     const existing = await client.query<{ id: string; checkout_id: string; status: string }>(
       "SELECT id,checkout_id,status FROM payment_attempts WHERE provider='moyasar' AND provider_reference=$1", [payment.id]);
     if (existing.rows[0] && existing.rows[0].checkout_id !== checkoutId) throw new ApiError(409, 'Payment belongs to another checkout');
-    if (existing.rows[0]) return { status: checkout.status, bookingId: checkout.booking_id ?? undefined, accessToken: checkout.booking_id ? derivedToken('booking', checkout.booking_id) : undefined };
+    if (existing.rows[0]) return { status: checkout.status, bookingId: checkout.booking_id ?? undefined,
+      ...(checkout.booking_id ? await originalBookingAccess(client, checkout.booking_id) : {}) };
     if (payment.metadata?.checkout_id !== checkoutId) throw new ApiError(409, 'Payment metadata does not match checkout');
     const holdResult = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [checkout.hold_id]);
@@ -123,6 +131,7 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     await client.query(`INSERT INTO hotel_settlement_entries (booking_id,hotel_id,gross_halalas)
       SELECT $1,r.hotel_id,$2 FROM room_types r WHERE r.id=$3`, [bookingId, hold.total_halalas, hold.room_type_id]);
     await audit(client, null, 'booking.payment_confirmed', 'booking', bookingId, { paymentId: payment.id });
+    await queueBookingNotice(client, bookingId, 'booking_confirmation');
     return { status: 'confirmed' as const, bookingId, accessToken };
   });
 }
@@ -138,7 +147,7 @@ export async function checkoutStatus(checkoutId: string, token: string | undefin
   const result = await pool.query<{ status: string; booking_id: string | null; expires_at: Date }>('SELECT status,booking_id,expires_at FROM checkout_sessions WHERE id=$1', [checkoutId]);
   const row = result.rows[0]!;
   return { status: row.status === 'pending' && row.expires_at.getTime() <= Date.now() ? 'expired' : row.status,
-    bookingId: row.booking_id ?? undefined, accessToken: row.booking_id ? derivedToken('booking', row.booking_id) : undefined };
+    bookingId: row.booking_id ?? undefined, ...(row.booking_id ? await originalBookingAccess(pool, row.booking_id) : {}) };
 }
 
 export function validWebhookSecret(provided: string | undefined): boolean {
@@ -154,7 +163,8 @@ export async function mockCheckoutPayment(checkoutId: string, token: string | un
   return transaction(async (client) => {
     const checkout = await client.query<Checkout>('SELECT * FROM checkout_sessions WHERE id=$1 FOR UPDATE', [checkoutId]);
     const row = checkout.rows[0]!;
-    if (row.status === 'confirmed' && row.booking_id) return { status: 'confirmed', bookingId: row.booking_id, accessToken: derivedToken('booking', row.booking_id) };
+    if (row.status === 'confirmed' && row.booking_id) return { status: 'confirmed', bookingId: row.booking_id,
+      ...await originalBookingAccess(client, row.booking_id) };
     const hold = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [row.hold_id]);
     const h = hold.rows[0]!;
@@ -171,6 +181,7 @@ export async function mockCheckoutPayment(checkoutId: string, token: string | un
     await client.query(`INSERT INTO hotel_settlement_entries (booking_id,hotel_id,gross_halalas)
       SELECT $1,r.hotel_id,$2 FROM room_types r WHERE r.id=$3`, [bookingId, h.total_halalas, h.room_type_id]);
     await audit(client, null, 'booking.demo_confirmed', 'booking', bookingId, {});
+    await queueBookingNotice(client, bookingId, 'booking_confirmation');
     return { status: 'confirmed', bookingId, accessToken };
   });
 }

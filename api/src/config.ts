@@ -10,4 +10,26 @@ export function databaseUrl(): string {
 
 export const port = Number(process.env.PORT ?? 4100);
 export const isProduction = process.env.NODE_ENV === 'production';
+export function serverHost(environment = process.env.NODE_ENV, configuredHost = process.env.HOST): string {
+  return configuredHost?.trim() || (environment === 'production' ? '0.0.0.0' : '127.0.0.1');
+}
+export const host = serverHost();
 export const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean);
+export const trustedProxyAddresses = (process.env.TRUSTED_PROXY_ADDRESSES ?? '').split(',').map((address) => address.trim()).filter(Boolean);
+
+export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): void {
+  const configuredPort = Number(env.PORT ?? 4100);
+  if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65535) throw new Error('PORT must be an integer from 1 to 65535');
+  for (const origin of (env.ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)) {
+    let url: URL;
+    try { url = new URL(origin); } catch { throw new Error('ALLOWED_ORIGINS must contain valid HTTP(S) origins'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('ALLOWED_ORIGINS must contain origins without paths, credentials or trailing slashes');
+    if (env.NODE_ENV === 'production' && url.protocol !== 'https:') throw new Error('Production browser origins must use HTTPS');
+  }
+  if (env.NODE_ENV !== 'production') return;
+  if (!env.BOOKING_ACCESS_SECRET || env.BOOKING_ACCESS_SECRET.length < 32) throw new Error('Production requires a private BOOKING_ACCESS_SECRET of at least 32 characters');
+  if (env.DEV_BROWSER_MOCK === 'true') throw new Error('Development mock checkout must be disabled in production');
+  if (env.ENABLE_LIVE_BOOKING === 'true' && (env.MOYASAR_LIVE !== 'true' || !env.MOYASAR_SECRET_KEY || !env.MOYASAR_PUBLISHABLE_KEY || !env.MOYASAR_WEBHOOK_SECRET)) {
+    throw new Error('Live booking requires complete approved Moyasar live configuration');
+  }
+}

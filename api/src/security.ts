@@ -21,6 +21,13 @@ export async function verifyPassword(password: string, encoded: string): Promise
 
 export function randomToken(): string { return randomBytes(32).toString('base64url'); }
 export function tokenHash(token: string): string { return createHash('sha256').update(token).digest('hex'); }
+export function rateLimitSubjectHash(subject: string): string {
+  const secret = process.env.BOOKING_ACCESS_SECRET;
+  if (process.env.NODE_ENV === 'production' && (!secret || secret.length < 32)) {
+    throw new Error('BOOKING_ACCESS_SECRET must contain at least 32 characters in production');
+  }
+  return createHmac('sha256', secret ?? 'local-only-rate-limit-hash-key').update('rate-limit:').update(subject).digest('hex');
+}
 
 export function newTotpSecret(): string {
   const bytes = randomBytes(20);

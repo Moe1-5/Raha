@@ -4,26 +4,35 @@
   "version": "0.1.0",
   "type": "module",
   "packageManager": "pnpm@11.19.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "migrate": "tsx src/cli/migrate.ts",
+    "migrate:built": "node dist/cli/migrate.js",
+    "notifications:deliver": "tsx src/cli/deliver-email.ts",
+    "notifications:deliver:built": "node dist/cli/deliver-email.js",
     "seed": "tsx src/cli/seed-hotels.ts",
     "bootstrap-admin": "tsx src/cli/bootstrap-admin.ts",
+    "recover-admin": "tsx src/cli/recover-admin.ts",
+    "recover-admin:built": "node dist/cli/recover-admin.js",
     "seed:review": "tsx src/cli/seed-review.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test src/dates.test.ts src/security.test.ts src/operations.test.ts",
-    "test:integration": "tsx --test src/integration.test.ts src/checkout.integration.test.ts"
+    "test": "tsx --test src/config.test.ts src/dates.test.ts src/security.test.ts src/operations.test.ts",
+    "test:integration": "tsx --test src/integration.test.ts src/checkout.integration.test.ts src/rate-limit.integration.test.ts src/recovery.integration.test.ts src/credentials.integration.test.ts src/migrations.integration.test.ts"
   },
   "dependencies": {
     "fastify": "5.12.5",
+    "nodemailer": "10.0.13",
     "pg": "8.23.0",
     "zod": "4.6.5"
   },
   "devDependencies": {
     "@types/node": "22.18.6",
+    "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
     "tsx": "4.23.15",
     "typescript": "5.7.2"

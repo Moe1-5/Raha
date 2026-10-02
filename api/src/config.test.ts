@@ -1,0 +1,29 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { serverHost, validateRuntimeConfiguration } from './config.js';
+
+test('server binds to loopback locally and all interfaces in production by default', () => {
+  assert.equal(serverHost('development', ''), '127.0.0.1');
+  assert.equal(serverHost('production', ''), '0.0.0.0');
+});
+
+test('an explicit server host overrides the environment default', () => {
+  assert.equal(serverHost('production', ' 10.0.0.5 '), '10.0.0.5');
+});
+
+test('production starts only with safe private configuration and no development checkout', () => {
+  const env = { NODE_ENV: 'production', BOOKING_ACCESS_SECRET: 'production-test-secret-at-least-32-characters', ALLOWED_ORIGINS: 'https://raha.example' };
+  assert.doesNotThrow(() => validateRuntimeConfiguration(env));
+  assert.throws(() => validateRuntimeConfiguration({ ...env, BOOKING_ACCESS_SECRET: '' }), /BOOKING_ACCESS_SECRET/);
+  assert.throws(() => validateRuntimeConfiguration({ ...env, DEV_BROWSER_MOCK: 'true' }), /mock checkout/);
+  assert.throws(() => validateRuntimeConfiguration({ ...env, ENABLE_LIVE_BOOKING: 'true' }), /Moyasar live configuration/);
+  assert.throws(() => validateRuntimeConfiguration({ ...env, ALLOWED_ORIGINS: 'http://raha.example' }), /HTTPS/);
+});
+
+test('invalid ports and non-origin browser allowlist entries are rejected', () => {
+  for (const port of ['0', '65536', 'not-a-number', '1.5']) assert.throws(() => validateRuntimeConfiguration({ PORT: port }), /PORT/);
+  for (const origin of ['https://raha.example/path', 'https://raha.example/', 'https://user:password@raha.example', 'file:///tmp']) {
+    assert.throws(() => validateRuntimeConfiguration({ ALLOWED_ORIGINS: origin }), /ALLOWED_ORIGINS/);
+  }
+  assert.doesNotThrow(() => validateRuntimeConfiguration({ NODE_ENV: 'development', ALLOWED_ORIGINS: 'http://127.0.0.1:4175', PORT: '4100' }));
+});

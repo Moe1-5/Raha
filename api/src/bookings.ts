@@ -3,6 +3,7 @@ import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
 import { audit } from './inventory.js';
 import { tokenHash } from './security.js';
+import { queueBookingNotice } from './notifications.js';
 
 function devToken(bookingId: string): string {
   const secret = process.env.DEV_BOOKING_TOKEN_SECRET;
@@ -25,13 +26,15 @@ export async function mockConfirm(input: {
   if (!validDevKey(input.devKey)) throw new ApiError(403, 'Mock payment not configured or invalid key');
   return transaction(async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [input.idempotencyKey]);
-    const previous = await client.query<{ hold_id: string; booking_id: string }>(
-      `SELECT p.hold_id,b.id AS booking_id FROM payment_attempts p
+    const previous = await client.query<{ hold_id: string; booking_id: string; access_token_hash: string; access_token_expires_at: Date }>(
+      `SELECT p.hold_id,b.id AS booking_id,b.access_token_hash,b.access_token_expires_at FROM payment_attempts p
        JOIN bookings b ON b.hold_id=p.hold_id WHERE p.idempotency_key=$1`, [input.idempotencyKey]);
     if (previous.rows[0]) {
       if (previous.rows[0].hold_id !== input.holdId) throw new ApiError(409, 'Idempotency key already used for another hold');
       const bookingId = previous.rows[0].booking_id;
-      return { bookingId, accessToken: devToken(bookingId), status: 'confirmed', reused: true };
+      const candidate = devToken(bookingId);
+      const valid = previous.rows[0].access_token_hash === tokenHash(candidate) && previous.rows[0].access_token_expires_at.getTime() > Date.now();
+      return { bookingId, accessToken: valid ? candidate : undefined, accessRecoveryRequired: !valid, status: 'confirmed', reused: true };
     }
     const row = await client.query<{
       id: string; room_type_id: string; check_in: string; check_out: string; room_count: number;
@@ -54,6 +57,7 @@ export async function mockConfirm(input: {
       SELECT $1,stay_date,price_halalas FROM hold_nights WHERE hold_id=$2`, [bookingId, hold.id]);
     await client.query("UPDATE booking_holds SET status='converted' WHERE id=$1", [hold.id]);
     await audit(client, null, 'booking.mock_confirm', 'booking', bookingId, { paymentAttemptId: payment.rows[0]!.id });
+    await queueBookingNotice(client, bookingId, 'booking_confirmation');
     return { bookingId, accessToken: token, status: 'confirmed', reused: false };
   });
 }

@@ -1,12 +1,38 @@
 # Raha reservation API
 
-See [the reservation system guide](../RESERVATION_SYSTEM.md) for setup, roles, local demo, checkout, and launch gates. This API is local-only; it is not included in the Vercel frontend deployment.
+See [the reservation system guide](../RESERVATION_SYSTEM.md) for setup, roles, local demo, checkout, and launch gates. The API is not deployed yet and is not included in the Vercel frontend deployment; it must be hosted separately.
 
 The API is TypeScript/Fastify with PostgreSQL migrations in `migrations/`. Main routes are in `src/app.ts`:
 
 - Public: hotel catalog, live availability, 15-minute idempotent holds, checkout sessions, and verified Moyasar callback/webhook handling.
 - Customer: private booking lookup and in-app support conversation. No self-service cancellation.
+- Email: encrypted persistent outbox for confirmations, support-update notices and single-use guest recovery codes. SMTP delivery retries up to six times; admin can inspect delivery status and retry eligible failed messages.
 - Raha admin: hotels, room types, nightly inventory/rates, staff and assignments, bookings, support, audit, payment exceptions, and a manual hotel-settlement ledger.
 - Hotel staff: assigned hotels only, inventory blocks, arrivals/departures, check-in/check-out/no-show. No payment or admin access.
+- Abuse controls: database-backed per-IP windows allow 30 holds per 15 minutes, 12 checkout starts per hour, 12 support messages per hour, and 20 admin login attempts per 15 minutes; admin login also has a per-email limit. A 429 response includes `Retry-After`. Before deployment behind a proxy, set `TRUSTED_PROXY_ADDRESSES` to the hosting platform's exact proxy IPs/CIDRs so Fastify resolves `request.ip` safely; never enable trust for arbitrary proxies.
 
-Run `pnpm typecheck`, `pnpm test`, and `pnpm build`. For integration tests use a **disposable UTF-8 PostgreSQL database**, run `pnpm migrate`, then `pnpm test:integration`. Never run integration tests against production data.
+Run `pnpm typecheck`, `pnpm test`, and `pnpm build`. For integration tests use a **disposable UTF-8 PostgreSQL database**, run `pnpm migrate`, then `pnpm test:integration`. Never run integration tests against production data. The server defaults to loopback in local development and binds to `0.0.0.0` in production so a container or managed host can reach it; set `HOST` explicitly only when the platform requires a different bind address.
+
+Server startup rejects invalid ports, browser allowlist entries containing paths/credentials, and non-HTTPS production origins. Production requires the private booking secret even while checkout is disabled. Development mock checkout is forbidden there, and enabling live booking requires all Moyasar live settings. API responses disable caching; invalid JSON, oversized bodies and unsupported content types return generic 400/413/415 errors without logging rejected credential fragments.
+
+## Container deployment
+
+Build the standalone API image from the repository root with `docker build -t raha-api:local ./api`. Provide `DATABASE_URL`, a private 32+ character `BOOKING_ACCESS_SECRET`, the approved `ALLOWED_ORIGINS`, and the Moyasar environment variables through the hosting provider's secret manager; do not copy `.env` into the image. Run migrations as a one-off release step using the same image and database settings with command `node dist/cli/migrate.js`, then start the service with `docker run` or the host's container runner. An advisory lock serializes concurrent migration jobs, and each migration commits atomically. The image runs as the unprivileged `node` user, binds to `0.0.0.0:4100`, and its health check includes database connectivity. Keep `MOYASAR_LIVE` and `ENABLE_LIVE_BOOKING` false until the merchant account and sandbox verification are complete.
+
+## Email delivery and guest recovery
+
+Set `EMAIL_OUTBOX_KEY` (64 hexadecimal characters representing 32 random bytes), `EMAIL_FROM` (a sender address approved by the email provider), `SMTP_HOST`, `SMTP_PORT` and, if required, `SMTP_USER` / `SMTP_PASSWORD`. SMTP uses TLS on port 465 or requires STARTTLS on other ports. `SMTP_INSECURE_LOCAL=true` works only with a loopback development inbox and is rejected in production. This uses [Nodemailer's SMTP transport](https://nodemailer.com/smtp) so the client's provider can be selected without changing booking logic. No external email is sent until configured.
+
+Run the API with `EMAIL_WORKER_ENABLED=true` to deliver queued mail, or schedule `pnpm notifications:deliver:built` after building the API. Multiple workers claim messages with PostgreSQL row locks. Delivery is at least once: if a worker crashes after SMTP accepts a message but before recording success, the message may be delivered twice. Stable message IDs and unique event keys reduce duplicate delivery. Email bodies are encrypted in PostgreSQL and removed after successful delivery. Keep the outbox encryption key available until pending messages are delivered; changing it before draining the queue makes those messages unreadable.
+
+`POST /v1/booking-access/requests` accepts `{ bookingId, email }` and returns a generic `202` response plus a `recoveryId`, whether the details match or not. A matching booking receives an eight-digit code, valid for 15 minutes. Requests allow five per IP and three per booking in 15 minutes. `POST /v1/booking-access/verify` accepts `{ recoveryId, code }`, allows five wrong attempts per challenge, and returns `{ bookingId, accessToken, expiresInSeconds }` once. Verification is limited to 20 attempts per IP per 15 minutes. Successful verification revokes previous booking tokens and consumes every outstanding code for that booking. Checkout responses indicate `accessRecoveryRequired=true` when their original booking token has been revoked or expired. Frontend recovery inputs still need to be wired to these endpoints.
+
+`GET /v1/admin/notifications` shows delivery metadata without email bodies or recovery codes. `POST /v1/admin/notifications/:notificationId/retry` requeues eligible failed messages and records an audit event. Recovery email contents are discarded once expired. Booking confirmation and support notices contain the booking reference and no access token; support message bodies remain in the authenticated conversation. SMS is not implemented.
+
+## Admin and staff account maintenance
+
+`POST /v1/auth/password` requires a current session and `{ currentPassword, totp, newPassword }`. The new password must contain 16–200 characters. Both admin and staff can change their own password. Every existing session is revoked, so the user must sign in again. Login and resets lock the same user row to prevent old credentials issuing a session during a concurrent reset.
+
+`POST /v1/admin/staff/:staffId/reset-credentials` requires an admin session and `{ adminPassword, adminTotp, newPassword, resetTotp, note }`. The admin must reauthenticate, not merely present a session. With `resetTotp=true`, the response returns a new authenticator secret once; share it with verified staff through a secure channel. With `false`, the existing authenticator stays unchanged. Staff sessions are revoked, but hotel assignments and active/inactive status are preserved. This endpoint cannot reset another admin. Credential changes share a limit of ten attempts per acting account per 15 minutes plus the authentication network limit. Changes are audited without passwords or authenticator secrets; configured email receives a generic security notice only.
+
+For a locked-out admin, the server operator can set `ADMIN_EMAIL`, a fresh `ADMIN_PASSWORD`, and `ADMIN_RECOVERY_CONFIRM_EMAIL` matching the exact target, then run `pnpm recover-admin:built` (or `pnpm recover-admin` locally). This resets only an existing active admin, revokes every session and prints the new authenticator secret/URI once. Run from a private terminal, store the secret securely and clear those environment variables afterwards. There is no public admin-reset endpoint. The account-management frontend still needs controls for these operations.
