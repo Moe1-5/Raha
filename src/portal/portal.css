@@ -1,0 +1,67 @@
+.portal-root {
+  @apply min-h-screen bg-porcelain text-coffee-deep;
+}
+.portal-panel {
+  @apply min-w-0 rounded-3xl border border-coffee/10 bg-paper p-5 shadow-[0_8px_35px_rgba(61,43,31,0.035)] sm:p-7;
+}
+.portal-input {
+  @apply min-h-12 w-full min-w-0 rounded-xl border border-coffee/15 bg-white px-4 py-3 text-base font-medium leading-6 text-coffee-deep outline-none transition focus:border-teal focus:ring-4 focus:ring-teal/10 disabled:cursor-not-allowed disabled:bg-fawn-soft/30 disabled:text-coffee/40 sm:text-sm;
+}
+.portal-button {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-center text-sm font-extrabold leading-6 transition disabled:cursor-not-allowed disabled:opacity-50;
+}
+.portal-button-primary {
+  @apply bg-[#196b51] text-white shadow-sm hover:bg-[#125540];
+}
+.portal-button-secondary {
+  @apply border border-coffee/15 bg-paper text-coffee hover:bg-fawn-soft;
+}
+.portal-button-danger {
+  @apply border border-red-200 bg-red-50 text-red-800 hover:bg-red-100;
+}
+.portal-link {
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-bold text-teal transition hover:bg-fawn-soft;
+}
+.portal-details {
+  @apply grid grid-cols-[minmax(0,.7fr)_minmax(0,1fr)] gap-x-4 gap-y-4 text-sm leading-7;
+}
+.portal-details dt {
+  @apply text-coffee/60;
+}
+.portal-details dd {
+  @apply min-w-0 break-words font-bold;
+}
+.portal-root svg {
+  flex-shrink: 0;
+}
+.portal-root :where(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid #196b51;
+  outline-offset: 4px;
+}
+.portal-root select {
+  padding-inline-end: 2.2rem;
+}
+.portal-root input[type="checkbox"] {
+  min-height: 20px;
+}
+.portal-welcome::after {
+  content: "";
+  position: absolute;
+  width: 22rem;
+  height: 22rem;
+  border: 1px solid rgba(225, 187, 128, 0.16);
+  border-radius: 50%;
+  bottom: -12rem;
+  inset-inline-end: -6rem;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3rem rgba(225, 187, 128, 0.03),
+    0 0 0 6rem rgba(225, 187, 128, 0.02);
+}
+@media print {
+  .portal-root header,
+  .portal-root nav,
+  .portal-root button {
+    display: none;
+  }
+}

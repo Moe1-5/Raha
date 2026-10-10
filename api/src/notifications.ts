@@ -24,7 +24,9 @@ export function validateEmailConfiguration(): void {
   const port = Number(process.env.SMTP_PORT ?? 587);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid SMTP_PORT');
   if (Boolean(process.env.SMTP_USER) !== Boolean(process.env.SMTP_PASSWORD)) throw new Error('SMTP_USER and SMTP_PASSWORD must be provided together');
-  if (process.env.SMTP_INSECURE_LOCAL === 'true' && (process.env.NODE_ENV === 'production' || !['127.0.0.1','localhost','::1'].includes(process.env.SMTP_HOST!))) {
+  const localReviewInbox = process.env.NODE_ENV !== 'production' && process.env.DEV_BROWSER_MOCK === 'true'
+    && process.env.DEV_LOCAL_MAILPIT === 'true' && process.env.SMTP_HOST === 'mailpit' && process.env.MOYASAR_LIVE !== 'true';
+  if (process.env.SMTP_INSECURE_LOCAL === 'true' && (process.env.NODE_ENV === 'production' || (!localReviewInbox && !['127.0.0.1','localhost','::1'].includes(process.env.SMTP_HOST!)))) {
     throw new Error('Unencrypted SMTP is available only for a local development inbox');
   }
 }
@@ -44,10 +46,10 @@ function decrypt(value: string): EmailBody {
   return JSON.parse(Buffer.concat([cipher.update(ciphertext), cipher.final()]).toString('utf8')) as EmailBody;
 }
 
-export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date }): Promise<void> {
-  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at)
-    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (deduplication_key) DO NOTHING`,
-    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text }), input.expiresAt ?? null]);
+export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date; bookingId?: string; supportThreadId?: string }): Promise<void> {
+  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at,booking_id,support_thread_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (deduplication_key) DO NOTHING`,
+    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text }), input.expiresAt ?? null, input.bookingId ?? null, input.supportThreadId ?? null]);
 }
 
 export async function queueBookingNotice(client: Queryable, bookingId: string, kind: 'booking_confirmation' | 'support_reply', eventId = bookingId): Promise<void> {
@@ -56,11 +58,14 @@ export async function queueBookingNotice(client: Queryable, bookingId: string, k
     `SELECT b.guest_email,b.guest_name,b.check_in::text,b.check_out::text,b.room_count,b.total_halalas,h.name_en AS hotel_name
       FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id WHERE b.id=$1`, [bookingId]);
   const booking = result.rows[0]!;
+  const support = kind === 'support_reply'
+    ? await client.query<{ thread_id: string }>('SELECT thread_id FROM support_messages WHERE id=$1', [eventId])
+    : null;
   const text = kind === 'booking_confirmation'
     ? `الحجز مؤكد / Booking confirmed / Rezervasyon onaylandı\n\n${booking.guest_name}\n${booking.hotel_name}\n${booking.check_in} → ${booking.check_out}\nRooms / الغرف / Odalar: ${booking.room_count}\nSAR ${(booking.total_halalas / 100).toFixed(2)}\n\n`
     : 'لديك رد جديد من الدعم / Raha support has replied / Destek ekibinden yeni yanıt var.\n\n';
   await queueEmail(client, {
-    kind, key: `${kind}:${eventId}`, recipient: booking.guest_email,
+    kind, key: `${kind}:${eventId}`, recipient: booking.guest_email, bookingId, supportThreadId: support?.rows[0]?.thread_id,
     subject: kind === 'booking_confirmation' ? 'Raha — Booking confirmed / تأكيد الحجز' : 'Raha — Support update / تحديث الدعم',
     text: `${text}Booking reference / مرجع الحجز / Rezervasyon numarası: ${bookingId}\n\nللدخول من جهاز آخر، استعد الحجز باستخدام هذا المرجع والبريد المسجل.\nTo access your booking from another device, use this reference and your booking email to request a recovery code.\nBaşka bir cihazdan erişmek için bu numara ve e-posta adresinizle bir kurtarma kodu isteyin.\n\nبعد الدفع، تواصل مع الدعم بخصوص أي تغيير أو إلغاء.\nAfter payment, contact Raha support regarding changes or cancellation.\nÖdeme sonrası değişiklik veya iptal için Raha destek ekibiyle iletişime geçin.`
   });
@@ -97,6 +102,8 @@ export async function deliverPendingEmails(sender: EmailSender = sendSmtpEmail, 
     SELECT ctid FROM booking_access_recoveries WHERE expires_at<now()-interval '1 day' LIMIT 100)`);
   await pool.query(`DELETE FROM customer_access_challenges WHERE ctid IN (
     SELECT ctid FROM customer_access_challenges WHERE expires_at<now()-interval '1 day' LIMIT 100)`);
+  await pool.query(`DELETE FROM customer_password_resets WHERE ctid IN (
+    SELECT ctid FROM customer_password_resets WHERE expires_at<now()-interval '1 day' LIMIT 100)`);
   const totals = { sent: 0, failed: 0 };
   for (let i = 0; i < Math.min(Math.max(batchSize, 1), 50); i++) {
     const lease = randomUUID();

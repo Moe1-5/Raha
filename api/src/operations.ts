@@ -59,7 +59,7 @@ export async function adminReport(from: string, to: string, hotelId?: string) {
     COALESCE(SUM(b.total_halalas),0)::text AS "confirmedGrossHalalas",
     COUNT(*) FILTER (WHERE s.hotel_share_halalas IS NULL)::int AS "unallocatedSettlements",
     COALESCE(SUM(s.hotel_share_halalas),0)::text AS "allocatedHotelShareHalalas",
-    COALESCE(SUM(s.hotel_share_halalas) FILTER (WHERE s.status='settled'),0)::text AS "manuallySettledHotelShareHalalas"
+    COALESCE(SUM(s.hotel_share_halalas) FILTER (WHERE s.status='settled' AND s.settlement_mode='external_record'),0)::text AS "manuallySettledHotelShareHalalas"
     FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
     LEFT JOIN hotel_settlement_entries s ON s.booking_id=b.id
     WHERE (b.created_at AT TIME ZONE 'Asia/Riyadh')::date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR h.id=$3)
@@ -103,7 +103,7 @@ export async function hotelCalendar(hotelId: string, from: string, to: string, i
         JOIN hold_nights hn ON hn.hold_id=hold.id WHERE hold.room_type_id=r.id AND hn.stay_date=i.stay_date
         AND hold.status='active' AND hold.expires_at>now()) AS held,
       (SELECT COALESCE(SUM(b.room_count),0)::text FROM bookings b
-        JOIN booking_nights bn ON bn.booking_id=b.id WHERE b.room_type_id=r.id AND bn.stay_date=i.stay_date) AS booked
+        JOIN booking_nights bn ON bn.booking_id=b.id WHERE b.room_type_id=r.id AND bn.stay_date=i.stay_date AND b.status<>'cancelled') AS booked
       FROM room_types r JOIN inventory_days i ON i.room_type_id=r.id
       WHERE r.hotel_id=$1 AND i.stay_date BETWEEN $2 AND $3 ORDER BY r.id,i.stay_date`, [hotelId, from, to]);
   return { days: result.rows.map(({ priceHalalas, held, booked, ...row }) => ({

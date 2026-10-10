@@ -1,168 +1,1155 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, BedDouble, CheckCircle2, Clock3, CreditCard, Headphones, MapPin, Search, ShieldCheck } from 'lucide-react';
-import { Brand } from '../components/Brand';
-import type { Language } from '../i18n';
-import { api, localDay, sar, type Booking, type Hotel, type RoomType } from './api';
-
-type Quote = { available: boolean; totalHalalas: number | null; nights: { date: string; available: number; priceHalalas: number | null }[] };
-type Checkout = { id: string; clientToken: string; amountHalalas: number; expiresAt: string; mode: 'mock' | 'moyasar' | 'unconfigured'; publishableKey?: string };
-type Confirmation = { status: string; bookingId?: string; accessToken?: string };
-type MoyasarWindow = Window & { Moyasar?: { init: (config: Record<string, unknown>) => void } };
-
-const content = {
-  ar: { title: 'احجز إقامتك', intro: 'تحقق من توفر الغرف والأسعار مباشرة. بعد الدفع، لأي طلب إلغاء أو تغيير تواصل مع خدمة العملاء.', hotel: 'الفندق', room: 'نوع الغرفة', checkIn: 'الوصول', checkOut: 'المغادرة', rooms: 'الغرف', guests: 'الضيوف', search: 'تحقق من التوفر', available: 'متوفر', unavailable: 'لا توجد غرف متاحة لهذه التواريخ', guestName: 'الاسم الكامل', guestEmail: 'البريد الإلكتروني', guestPhone: 'رقم الهاتف', pay: 'متابعة إلى الدفع', demo: 'تأكيد حجز تجريبي (دون دفع)', total: 'الإجمالي', confirmation: 'تم تأكيد الحجز', review: 'تم استلام الدفع، والحجز قيد المراجعة اليدوية. يرجى التواصل مع الدعم ولا تعاود الدفع.', pending: 'لم يتم تأكيد الدفع بعد.', booking: 'رقم الحجز', support: 'راسل خدمة العملاء', send: 'إرسال', supportNote: 'بعد الدفع لا يمكن الإلغاء من الموقع. أرسل طلبك إلى خدمة العملاء؛ يصل مباشرة إلى الإدارة.', back: 'العودة للموقع', noHotels: 'لا توجد فنادق متاحة للحجز بعد. لا يمكن الحجز حتى تحدد الإدارة الأسعار والغرف.', expired: 'انتهت صلاحية العرض. ابدأ البحث مجددًا.', secure: 'الدفع يتم عبر مزود الدفع، ولا نخزن تفاصيل البطاقة.' },
-  en: { title: 'Book your stay', intro: 'Check live rooms and rates. After payment, contact customer support for any change or cancellation request.', hotel: 'Hotel', room: 'Room type', checkIn: 'Check-in', checkOut: 'Check-out', rooms: 'Rooms', guests: 'Guests', search: 'Check availability', available: 'Available', unavailable: 'No rooms available for these dates', guestName: 'Full name', guestEmail: 'Email', guestPhone: 'Phone number', pay: 'Continue to payment', demo: 'Confirm demo booking (no payment)', total: 'Total', confirmation: 'Booking confirmed', review: 'Payment received but this booking needs manual review. Please contact support and do not pay again.', pending: 'Payment has not been confirmed yet.', booking: 'Booking reference', support: 'Contact customer support', send: 'Send', supportNote: 'After payment, cancellation is not available on the site. Your request goes directly to our admin team.', back: 'Back to website', noHotels: 'No hotels are bookable yet. An admin must set up real rooms, rates and availability.', expired: 'This quote has expired. Please search again.', secure: 'Card details go to the payment provider; we do not store them.' },
-  tr: { title: 'Konaklamanızı ayırtın', intro: 'Müsait odaları ve fiyatları kontrol edin. Ödeme sonrası değişiklik veya iptal için müşteri hizmetlerine başvurun.', hotel: 'Otel', room: 'Oda tipi', checkIn: 'Giriş', checkOut: 'Çıkış', rooms: 'Oda', guests: 'Misafir', search: 'Müsaitliği kontrol et', available: 'Müsait', unavailable: 'Bu tarihlerde müsait oda yok', guestName: 'Ad soyad', guestEmail: 'E-posta', guestPhone: 'Telefon', pay: 'Ödemeye devam et', demo: 'Demo rezervasyonu onayla (ödeme yok)', total: 'Toplam', confirmation: 'Rezervasyon onaylandı', review: 'Ödeme alındı ancak rezervasyon manuel incelemede. Lütfen destekle iletişime geçin ve tekrar ödeme yapmayın.', pending: 'Ödeme henüz onaylanmadı.', booking: 'Rezervasyon numarası', support: 'Müşteri desteği', send: 'Gönder', supportNote: 'Ödeme sonrası siteden iptal yapılamaz. Talebiniz doğrudan yönetime iletilir.', back: 'Siteye dön', noHotels: 'Henüz rezervasyona açık otel yok. Yönetici gerçek oda ve fiyat bilgilerini tanımlamalıdır.', expired: 'Teklifin süresi doldu. Yeniden arayın.', secure: 'Kart bilgileri ödeme sağlayıcısına gider; biz saklamayız.' }
-} as const;
-
-const uiText = {
-  ar: { find: 'عرض حجزي', newRequest: 'طلب جديد', admin: 'دعم رحلة الراحة', you: 'أنت', guestDetails: 'بيانات النزيل', notConfigured: 'الحجز الإلكتروني غير متاح حاليًا. يرجى التواصل عبر واتساب.', validUntil: 'صالح حتى', missingToken: 'لا يحتوي هذا المتصفح على رمز الدخول الخاص بهذا الحجز. تواصل مع الدعم برقم الحجز.', invalidDates: 'يجب أن تكون المغادرة بعد الوصول.', callbackLost: 'انتهت جلسة الدفع في هذا المتصفح. تواصل مع الدعم مع رقم عملية الدفع.', paymentFormFailed: 'تعذر تحميل نموذج الدفع. لا تكرر دفعًا مكتملًا؛ تواصل مع الدعم.' },
-  en: { find: 'Find booking', newRequest: 'New request', admin: 'Raha support', you: 'You', guestDetails: 'Guest details', notConfigured: 'Online checkout is not configured yet. Please use WhatsApp for now.', validUntil: 'Valid until', missingToken: 'This browser does not have the private access token for that booking. Contact support with your reference.', invalidDates: 'Check-out must be after check-in.', callbackLost: 'Checkout session is unavailable in this browser. Contact support with your payment reference.', paymentFormFailed: 'Payment form could not load. Do not retry a completed payment; contact support.' },
-  tr: { find: 'Rezervasyonumu bul', newRequest: 'Yeni talep', admin: 'Raha desteği', you: 'Siz', guestDetails: 'Misafir bilgileri', notConfigured: 'Online ödeme henüz hazır değil. Lütfen WhatsApp üzerinden iletişime geçin.', validUntil: 'Son geçerlilik', missingToken: 'Bu tarayıcıda rezervasyon erişim kodu yok. Rezervasyon numaranızla desteğe başvurun.', invalidDates: 'Çıkış tarihi girişten sonra olmalıdır.', callbackLost: 'Bu tarayıcıda ödeme oturumu bulunamadı. Ödeme numaranızla desteğe başvurun.', paymentFormFailed: 'Ödeme formu yüklenemedi. Tamamlanmış ödemeyi tekrar etmeyin; desteğe başvurun.' }
-} as const;
-
-const field = 'min-h-12 w-full rounded-2xl border border-coffee/15 bg-white px-4 py-3 text-coffee-deep outline-none focus:border-teal focus:ring-2 focus:ring-teal/15';
-const label = 'grid gap-1.5 text-sm font-bold text-coffee';
-const panel = 'rounded-3xl border border-coffee/10 bg-paper p-5 shadow-card sm:p-7';
-
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BedDouble,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  Headphones,
+  MapPin,
+  ShieldCheck,
+} from "lucide-react";
+import { SiWhatsapp } from "react-icons/si";
+import { api, localDay, sar, isUuid, query, type Hotel } from "./api";
+import { directMessage, whatsappUrl } from "../lib/whatsapp";
+import { useAction, useResource } from "./shared/hooks";
+import { PortalLocale, useLocale } from "./shared/Locale";
+import { readCustomer } from "./shared/customer-session";
+import { HotelGallery } from "./customer/HotelGallery";
+import { cityLabel } from './customer/hotel-groups';
+import { AccountInvitation } from "./customer/AccountInvitation";
+import { hotelContent, hotelHref, resolveHotelContent } from "./customer/hotel-content";
+import { readStaySelection } from "./customer/stay-selection";
+import {
+  mergePaymentResult,
+  stayFingerprint,
+  validStay,
+} from "./customer/booking-state";
+import {
+  Alert,
+  Button,
+  CustomerHeader,
+  Empty,
+  Field,
+  Loading,
+  Panel,
+  Status,
+  field,
+} from "./shared/ui";
+import {
+  PaymentPanel,
+  type Checkout,
+  type Confirmation,
+} from "./customer/PaymentPanel";
+type Search = {
+  hotelId: string;
+  roomTypeId: string;
+  checkIn: string;
+  checkOut: string;
+  rooms: number;
+  guests: number;
+};
+type Quote = {
+  available: boolean;
+  totalHalalas?: number;
+  nights?: { date: string; priceHalalas: number }[];
+};
+type Attempt = {
+  fingerprint: string;
+  holdKey: string;
+  checkoutKey: string;
+  holdId?: string;
+};
 export function BookingPage() {
-  const [language, setLanguage] = useState<Language>(() => { const value = localStorage.getItem('rihlat-language'); return value === 'tr' || value === 'en' ? value : 'ar'; });
-  const t = content[language];
-  const ui = uiText[language];
-  const [hotels, setHotels] = useState<Hotel[]>([]);
-  const [hotelId, setHotelId] = useState('');
-  const [roomTypeId, setRoomTypeId] = useState('');
-  const [checkIn, setCheckIn] = useState(localDay(1));
-  const [checkOut, setCheckOut] = useState(localDay(2));
-  const [rooms, setRooms] = useState(1);
-  const [guests, setGuests] = useState(2);
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [guestName, setGuestName] = useState('');
-  const [guestEmail, setGuestEmail] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
-  const [checkout, setCheckout] = useState<Checkout | null>(null);
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [support, setSupport] = useState('');
-  const [threadId, setThreadId] = useState('');
-  const [threads, setThreads] = useState<{ id: string; status: string; createdAt: string }[]>([]);
-  const [messages, setMessages] = useState<{ id: string; senderKind: string; message: string; createdAt: string }[]>([]);
-  const [lookupId, setLookupId] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [configuredMode, setConfiguredMode] = useState<string>('unconfigured');
-  const selectedHotel = hotels.find(h => h.id === hotelId);
-  const selectedRoom = selectedHotel?.roomTypes?.find(r => r.id === roomTypeId);
-  const name = (item: Hotel | RoomType) => language === 'ar' ? item.nameAr : language === 'tr' ? item.nameTr : item.nameEn;
-  const cityName = (city: string) => city === 'makkah' ? (language === 'ar' ? 'مكة' : language === 'tr' ? 'Mekke' : 'Makkah') : (language === 'ar' ? 'المدينة' : language === 'tr' ? 'Medine' : 'Madinah');
-
-  useEffect(() => { document.documentElement.lang = language; document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr'; document.title = `${content[language].title} | Rihlat Al Raha`; localStorage.setItem('rihlat-language', language); }, [language]);
+  return (
+    <PortalLocale>
+      <BookingFlow />
+    </PortalLocale>
+  );
+}
+function BookingFlow() {
+  const { t, language, name } = useLocale(),
+    action = useAction();
+  const catalog = useResource<{ hotels: Hotel[] }>("/v1/hotels"),
+    config = useResource<{ mode: string }>("/v1/checkout/config");
+  const checkoutPage =
+    location.pathname === "/checkout" ||
+    new URLSearchParams(location.search).has("checkout");
+  const slug = location.pathname.startsWith("/hotels/")
+    ? location.pathname.slice(8).replace(/\/$/, "")
+    : "";
+  const presentation = useResource<{ hotels: Hotel[] }>('/v1/hotel-content');
+  const content = presentation.data ? presentation.data.hotels.map(resolveHotelContent).find(h => h.slug === slug) : hotelContent.find(h => h.slug === slug);
+  const [search, setSearch] = useState<Search>(
+    () =>
+      (checkoutPage && readStaySelection()) || {
+        hotelId: "",
+        roomTypeId: "",
+        checkIn: localDay(1),
+        checkOut: localDay(2),
+        rooms: 1,
+        guests: 2,
+      },
+  );
+  const [quote, setQuote] = useState<Quote | null>(null),
+    [step, setStep] = useState(checkoutPage && readStaySelection() ? 1 : 0),
+    [guest, setGuest] = useState({
+      guestName: "",
+      guestEmail: readCustomer()?.customer.email || "",
+      guestPhone: "",
+    });
+  const [checkout, setCheckout] = useState<Checkout | null>(null),
+    [result, setResult] = useState<Confirmation | null>(null),
+    [accepted, setAccepted] = useState(false);
+  const [resume, setResume] = useState<{
+    id: string;
+    token: string | null;
+  } | null>(null);
+  const attempt = useRef<Attempt | null>(null),
+    started = useRef(false),
+    customer = readCustomer();
+  const hotel = catalog.data?.hotels.find((h) => h.id === search.hotelId),
+    room = hotel?.roomTypes?.find((r) => r.id === search.roomTypeId);
+  const displayHotel = hotel || content;
+  const quoteFingerprint = useRef("");
+  const restoredQuote = useRef(false);
   useEffect(() => {
-    Promise.all([api<{ hotels: Hotel[] }>('/v1/hotels'), api<{ mode: string }>('/v1/checkout/config')])
-      .then(([catalog, config]) => { setHotels(catalog.hotels.filter(h => h.roomTypes?.length)); setConfiguredMode(config.mode); })
-      .catch(e => setError(e.message)).finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    if (!confirmation?.bookingId || !confirmation.accessToken) return;
-    api<{ threads: { id: string; status: string; createdAt: string }[] }>(`/v1/bookings/${confirmation.bookingId}/support`, { token: confirmation.accessToken })
-      .then(result => setThreads(result.threads)).catch(e => setError(e.message));
-  }, [confirmation]);
-  useEffect(() => {
-    if (!confirmation?.bookingId || !confirmation.accessToken || !threadId) return;
-    api<{ messages: { id: string; senderKind: string; message: string; createdAt: string }[] }>(`/v1/bookings/${confirmation.bookingId}/support/${threadId}`, { token: confirmation.accessToken })
-      .then(result => setMessages(result.messages)).catch(e => setError(e.message));
-  }, [confirmation, threadId]);
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const checkoutId = query.get('checkout');
-    const paymentId = query.get('id');
-    if (!checkoutId) return;
-    const token = sessionStorage.getItem(`raha-checkout:${checkoutId}`);
-    if (!token) { setError(ui.callbackLost); return; }
-    setBusy(true);
-    const action = paymentId
-      ? api<Confirmation>(`/v1/checkout-sessions/${checkoutId}/confirm`, { method: 'POST', checkoutToken: token, body: { paymentId } })
-      : api<Confirmation>(`/v1/checkout-sessions/${checkoutId}`, { checkoutToken: token });
-    action.then(result => { setConfirmation(result); if (result.bookingId && result.accessToken) sessionStorage.setItem(`raha-booking:${result.bookingId}`, result.accessToken); })
-      .catch(e => setError(e.message)).finally(() => { setBusy(false); window.history.replaceState({}, '', '/book'); });
-  }, []);
-  useEffect(() => {
-    if (!checkout || checkout.mode !== 'moyasar' || !checkout.publishableKey || !document.getElementById('moyasar-form')) return;
-    let cancelled = false;
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.moyasar.com/mpf/1.15.0/moyasar.css'; document.head.appendChild(css);
-    const script = document.createElement('script'); script.src = 'https://cdn.moyasar.com/mpf/1.15.0/moyasar.js'; script.async = true;
-    script.onload = () => { if (!cancelled) (window as MoyasarWindow).Moyasar?.init({ element: '#moyasar-form', amount: checkout.amountHalalas, currency: 'SAR', description: `Rihlat Al Raha booking ${checkout.id}`, publishable_api_key: checkout.publishableKey, callback_url: `${window.location.origin}/book?checkout=${checkout.id}`, metadata: { checkout_id: checkout.id }, language: language === 'ar' ? 'ar' : 'en', methods: ['creditcard'], supported_networks: ['mada', 'visa', 'mastercard'] }); };
-    script.onerror = () => setError(ui.paymentFormFailed); document.body.appendChild(script);
-    return () => { cancelled = true; script.remove(); css.remove(); };
-  }, [checkout, language]);
-
-  async function search(event: React.FormEvent) {
-    event.preventDefault(); setError(''); setQuote(null); setCheckout(null);
-    if (checkOut <= checkIn) { setError(ui.invalidDates); return; }
-    setBusy(true);
-    try { setQuote(await api<Quote>(`/v1/availability?${new URLSearchParams({ roomTypeId, checkIn, checkOut, rooms: String(rooms) })}`)); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }
-  async function startCheckout(event: React.FormEvent) {
-    event.preventDefault(); setError(''); setBusy(true);
-    try {
-      const hold = await api<{ id: string }>('/v1/holds', { method: 'POST', idempotencyKey: crypto.randomUUID(), body: { roomTypeId, checkIn, checkOut, rooms, guests } });
-      const result = await api<Checkout>('/v1/checkout-sessions', { method: 'POST', idempotencyKey: crypto.randomUUID(), body: { holdId: hold.id, guestName, guestEmail, guestPhone } });
-      sessionStorage.setItem(`raha-checkout:${result.id}`, result.clientToken);
-      setCheckout(result);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }
-  async function demoConfirm() {
-    if (!checkout) return; setError(''); setBusy(true);
-    try {
-      const result = await api<Confirmation>(`/v1/dev/checkout-sessions/${checkout.id}/complete`, { method: 'POST', checkoutToken: checkout.clientToken });
-      setConfirmation(result);
-      if (result.bookingId && result.accessToken) sessionStorage.setItem(`raha-booking:${result.bookingId}`, result.accessToken);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }
-  async function sendSupport(event: React.FormEvent) {
-    event.preventDefault(); if (!confirmation?.bookingId || !confirmation.accessToken) return;
-    setBusy(true); setError('');
-    try {
-      if (threadId && threads.find(t => t.id === threadId)?.status === 'open') {
-        await api(`/v1/bookings/${confirmation.bookingId}/support/${threadId}/replies`, { method: 'POST', token: confirmation.accessToken, body: { message: support } });
-      } else {
-        const result = await api<{ threadId: string }>(`/v1/bookings/${confirmation.bookingId}/support`, { method: 'POST', token: confirmation.accessToken, body: { message: support } }); setThreadId(result.threadId);
-      }
-      setSupport('');
-      const [list, conversation] = await Promise.all([
-        api<{ threads: { id: string; status: string; createdAt: string }[] }>(`/v1/bookings/${confirmation.bookingId}/support`, { token: confirmation.accessToken }),
-        threadId ? api<{ messages: { id: string; senderKind: string; message: string; createdAt: string }[] }>(`/v1/bookings/${confirmation.bookingId}/support/${threadId}`, { token: confirmation.accessToken }) : Promise.resolve(null)
-      ]);
-      setThreads(list.threads); if (conversation) setMessages(conversation.messages);
+    if (checkoutPage || !catalog.data) return;
+    const selected = catalog.data.hotels.find((h) => h.slug === slug);
+    if (selected && selected.id !== search.hotelId) {
+      setSearch((s) => ({ ...s, hotelId: selected.id, roomTypeId: "" }));
+      setQuote(null);
     }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }, [catalog.data, slug, checkoutPage, search.hotelId]);
+  useEffect(() => {
+    if (
+      !checkoutPage ||
+      !room ||
+      restoredQuote.current ||
+      sessionStorage.getItem("raha-active-checkout") ||
+      sessionStorage.getItem("raha-checkout-reference")
+    )
+      return;
+    restoredQuote.current = true;
+    void action.run(async () => {
+      if (!validStay(search, room.maxGuests, localDay()))
+        throw new Error(
+          t(
+            "اختر إقامتك من جديد.",
+            "Please select your stay again.",
+            "Konaklamanızı yeniden seçin.",
+          ),
+        );
+      const fingerprint = stayFingerprint(search);
+      const value = await api<Quote>(`/v1/availability?${query(search)}`);
+      if (activeSearch.current !== fingerprint) return;
+      setQuote(value);
+      quoteFingerprint.current = fingerprint;
+    });
+  }, [checkoutPage, room]);
+  const activeSearch = useRef(stayFingerprint(search));
+  activeSearch.current = stayFingerprint(search);
+  function clearCheckout() {
+    sessionStorage.removeItem("raha-active-checkout");
+    sessionStorage.removeItem("raha-checkout-reference");
+    setResume(null);
   }
-  async function findBooking(event: React.FormEvent) {
-    event.preventDefault(); setError('');
-    const accessToken = sessionStorage.getItem(`raha-booking:${lookupId}`);
-    if (!accessToken) { setError(ui.missingToken); return; }
-    setBusy(true);
-    try { await api<Booking>(`/v1/bookings/${lookupId}`, { token: accessToken }); setConfirmation({ status: 'confirmed', bookingId: lookupId, accessToken }); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  function update<K extends keyof Search>(key: K, value: Search[K]) {
+    setSearch((s) => ({
+      ...s,
+      [key]: value,
+      ...(key === "hotelId" ? { roomTypeId: "" } : {}),
+    }));
+    setQuote(null);
   }
-
-  return <div className="min-h-screen bg-porcelain text-coffee-deep">
-    <header className="border-b border-coffee/10 bg-paper"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3"><Brand href="/" /><div className="flex items-center gap-2">{(['ar','tr','en'] as Language[]).map(l => <button key={l} className={`rounded-full px-3 py-2 text-xs font-black ${language === l ? 'bg-teal text-white' : 'bg-fawn-soft'}`} onClick={() => setLanguage(l)}>{l.toUpperCase()}</button>)}<a href="/" className="ms-2 inline-flex items-center gap-1 text-xs font-bold"><ArrowLeft size={16}/>{t.back}</a></div></div></header>
-    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-      <div className="mb-8"><p className="eyebrow">RIHLAT AL RAHA</p><h1 className="section-title">{t.title}</h1><p className="max-w-2xl leading-7 text-coffee/65">{t.intro}</p></div>
-      {error && <div role="alert" className="mb-5 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-800">{error}</div>}
-      {(confirmation?.status === 'pending' || confirmation?.status === 'expired') && <div role="status" className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-800">{confirmation.status === 'expired' ? t.expired : t.pending}</div>}
-      {confirmation?.status === 'confirmed' && confirmation.bookingId ? <section className={panel}><CheckCircle2 className="mb-4 text-[#196b51]" size={40}/><h2 className="text-2xl font-black">{t.confirmation}</h2><p className="mt-3 text-sm">{t.booking}: <strong dir="ltr" className="select-all">{confirmation.bookingId}</strong></p><p className="mt-5 rounded-2xl bg-fawn-soft p-4 text-sm leading-7">{t.supportNote}</p><div className="mt-5 flex flex-wrap gap-2">{threads.map(thread => <button key={thread.id} className={`rounded-xl px-3 py-2 text-xs font-bold ${threadId === thread.id ? 'bg-teal text-white' : 'bg-fawn-soft'}`} onClick={() => setThreadId(thread.id)}>{new Date(thread.createdAt).toLocaleDateString()} · {thread.status}</button>)}<button className="rounded-xl border border-coffee/15 px-3 py-2 text-xs font-bold" onClick={() => { setThreadId(''); setMessages([]); }}>{ui.newRequest}</button></div>{threadId && <div className="mt-4 grid max-h-72 gap-2 overflow-y-auto">{messages.map(message => <div key={message.id} className={`rounded-xl p-3 text-sm ${message.senderKind === 'admin' ? 'bg-teal/10' : 'bg-fawn-soft'}`}><strong>{message.senderKind === 'admin' ? ui.admin : ui.you}</strong><p className="mt-1 whitespace-pre-wrap">{message.message}</p></div>)}</div>}<form className="mt-6 grid gap-3" onSubmit={sendSupport}><label className={label}>{t.support}<textarea required minLength={5} maxLength={4000} value={support} onChange={e => setSupport(e.target.value)} className={field + ' min-h-28'}/></label><button disabled={busy} className="primary-button bg-[#196b51]">{t.send}</button></form></section>
-      : confirmation?.status === 'manual_review' ? <section className={panel}><Headphones size={36} className="mb-4 text-amber-600"/><h2 className="text-xl font-black">{t.review}</h2><a href="mailto:rahlaalraha@gmail.com" className="mt-4 inline-block text-teal underline">rahlaalraha@gmail.com</a></section>
-      : <><form onSubmit={findBooking} className="mb-5 flex flex-wrap items-end gap-2 rounded-2xl bg-fawn-soft p-3"><label className={label + ' min-w-0 flex-1'}>{t.booking}<input type="text" required className={field} placeholder={t.booking} value={lookupId} onChange={e => setLookupId(e.target.value)}/></label><button disabled={busy} className="min-h-12 rounded-xl bg-teal px-5 text-sm font-black text-white">{ui.find}</button></form><div className="grid gap-6 lg:grid-cols-[1.25fr_.75fr]">
-        <div className="grid content-start gap-6"><form onSubmit={search} className={panel + ' grid gap-4'}><div className="mb-1 flex items-center gap-2 text-xl font-black"><Search size={22}/>{t.search}</div>
-          {loading ? <p>Loading…</p> : hotels.length === 0 ? <p className="rounded-2xl bg-fawn-soft p-4 text-sm leading-7">{t.noHotels}</p> : <><label className={label}>{t.hotel}<select required className={field} value={hotelId} onChange={e => { setHotelId(e.target.value); setRoomTypeId(''); setQuote(null); }}><option value="">—</option>{hotels.map(h => <option key={h.id} value={h.id}>{name(h)} · {cityName(h.city)}</option>)}</select></label><label className={label}>{t.room}<select required className={field} value={roomTypeId} onChange={e => { setRoomTypeId(e.target.value); setQuote(null); }}><option value="">—</option>{selectedHotel?.roomTypes?.map(r => <option key={r.id} value={r.id}>{name(r)} ({r.maxGuests})</option>)}</select></label><div className="grid gap-4 sm:grid-cols-2"><label className={label}>{t.checkIn}<input required type="date" min={localDay()} className={field} value={checkIn} onChange={e => { setCheckIn(e.target.value); setQuote(null); }}/></label><label className={label}>{t.checkOut}<input required type="date" min={checkIn} className={field} value={checkOut} onChange={e => { setCheckOut(e.target.value); setQuote(null); }}/></label></div><div className="grid grid-cols-2 gap-4"><label className={label}>{t.rooms}<input type="number" min="1" max="10" className={field} value={rooms} onChange={e => { setRooms(Number(e.target.value)); setQuote(null); }}/></label><label className={label}>{t.guests}<input type="number" min="1" max="50" className={field} value={guests} onChange={e => { setGuests(Number(e.target.value)); setQuote(null); }}/></label></div><button disabled={busy || !roomTypeId} className="primary-button bg-[#196b51]">{t.search}</button></>}
-        </form>
-        {quote && <section className={panel}><div className="flex items-center gap-2 text-xl font-black"><BedDouble size={22}/>{quote.available ? t.available : t.unavailable}</div>{quote.available && <><p className="mt-4 text-2xl font-black text-[#196b51]">{t.total}: {sar(quote.totalHalalas || 0)}</p><p className="mt-1 text-xs text-coffee/55">{checkIn} → {checkOut} · {rooms} {t.rooms}</p>{configuredMode === 'unconfigured' ? <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm">{ui.notConfigured}</p> : !checkout && <form onSubmit={startCheckout} className="mt-6 grid gap-3"><h3 className="font-black">{ui.guestDetails}</h3><label className={label}>{t.guestName}<input required minLength={2} maxLength={150} className={field} value={guestName} onChange={e => setGuestName(e.target.value)}/></label><label className={label}>{t.guestEmail}<input required type="email" className={field} value={guestEmail} onChange={e => setGuestEmail(e.target.value)}/></label><label className={label}>{t.guestPhone}<input required type="tel" minLength={7} className={field} dir="ltr" value={guestPhone} onChange={e => setGuestPhone(e.target.value)}/></label><button disabled={busy} className="primary-button bg-[#196b51]">{t.pay}</button></form>}</>}</section>}
-        {checkout && <section className={panel}><div className="flex items-center gap-2 text-xl font-black"><CreditCard size={22}/>{t.pay}</div><p className="mt-3 font-bold">{sar(checkout.amountHalalas)}</p><p className="mt-1 flex items-center gap-2 text-sm text-coffee/60"><Clock3 size={16}/>{ui.validUntil} {new Date(checkout.expiresAt).toLocaleTimeString()}</p>{checkout.mode === 'mock' ? <button disabled={busy} onClick={demoConfirm} className="primary-button mt-6 bg-[#196b51]">{t.demo}</button> : <div id="moyasar-form" dir="ltr" className="mt-5"/>}<p className="mt-4 flex items-center gap-2 text-xs text-coffee/60"><ShieldCheck size={17}/>{t.secure}</p></section>}
-        </div><aside className={panel + ' h-fit'}><div className="flex items-center gap-2 font-black"><MapPin size={19}/>{selectedHotel ? name(selectedHotel) : t.hotel}</div><p className="mt-3 text-sm text-coffee/60">{selectedRoom ? name(selectedRoom) : t.room}</p><hr className="my-5 border-coffee/10"/><p className="text-sm leading-7 text-coffee/65">{t.supportNote}</p><a className="mt-5 inline-block text-sm font-bold text-teal underline" href="mailto:rahlaalraha@gmail.com">rahlaalraha@gmail.com</a></aside>
-      </div></>}
-    </main>
-  </div>;
+  function received(value: Confirmation) {
+    setResult((previous) => mergePaymentResult(previous, value));
+    if (value.bookingId && value.accessToken)
+      sessionStorage.setItem(
+        `raha-booking:${value.bookingId}`,
+        value.accessToken,
+      );
+  }
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (!checkoutPage) return;
+    const params = new URLSearchParams(location.search);
+    let id =
+      params.get("checkout") ||
+      sessionStorage.getItem("raha-checkout-reference");
+    const saved = sessionStorage.getItem("raha-active-checkout");
+    if (saved) {
+      try {
+        const value = JSON.parse(saved) as Checkout;
+        if (isUuid(value.id) && value.clientToken && (!id || id === value.id)) {
+          id ||= value.id;
+          setCheckout(value);
+          setStep(2);
+        }
+      } catch {
+        sessionStorage.removeItem("raha-active-checkout");
+      }
+    }
+    if (!id || !isUuid(id)) return;
+    const paymentId =
+      params.get("id") || sessionStorage.getItem(`raha-payment:${id}`);
+    if (paymentId && isUuid(paymentId))
+      sessionStorage.setItem(`raha-payment:${id}`, paymentId);
+    const token = sessionStorage.getItem(`raha-checkout:${id}`);
+    setResume({ id, token });
+    sessionStorage.setItem("raha-checkout-reference", id);
+    window.history.replaceState({}, "", "/checkout");
+    if (!token) {
+      action.setError(
+        t(
+          "جلسة الدفع غير متاحة في هذا المتصفح. تواصل مع الدعم ولا تدفع مجددًا.",
+          "This browser has no checkout credential. Contact support and do not pay again.",
+          "Ödeme oturumu yok. Destekle iletişime geçin; tekrar ödeme yapmayın.",
+        ),
+      );
+      return;
+    }
+    void action.run(async () => {
+      received(
+        paymentId && isUuid(paymentId)
+          ? await api<Confirmation>(`/v1/checkout-sessions/${id}/confirm`, {
+              method: "POST",
+              checkoutToken: token,
+              body: { paymentId },
+            })
+          : await api<Confirmation>(`/v1/checkout-sessions/${id}`, {
+              checkoutToken: token,
+            }),
+      );
+    });
+  }, []);
+  async function checkPayment() {
+    const id = checkout?.id || resume?.id,
+      token = checkout?.clientToken || resume?.token;
+    if (!id || !token) return;
+    const paymentId = sessionStorage.getItem(`raha-payment:${id}`);
+    await action.run(async () =>
+      received(
+        paymentId && isUuid(paymentId)
+          ? await api<Confirmation>(`/v1/checkout-sessions/${id}/confirm`, {
+              method: "POST",
+              checkoutToken: token,
+              body: { paymentId },
+            })
+          : await api<Confirmation>(`/v1/checkout-sessions/${id}`, {
+              checkoutToken: token,
+            }),
+      ),
+    );
+  }
+  useEffect(() => {
+    const id = checkout?.id || resume?.id,
+      token = checkout?.clientToken || resume?.token;
+    if (
+      !id ||
+      !token ||
+      result?.status === "confirmed" ||
+      result?.status === "manual_review" ||
+      result?.status === "expired"
+    )
+      return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      api<Confirmation>(`/v1/checkout-sessions/${id}`, { checkoutToken: token })
+        .then((value) => {
+          if (!cancelled) received(value);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [checkout, resume, result?.status]);
+  async function find(event?: FormEvent) {
+    event?.preventDefault();
+    await action.run(async () => {
+      if (!room || !validStay(search, room.maxGuests, localDay()))
+        throw new Error(
+          t(
+            "راجع التواريخ وعدد الضيوف وسعة الغرفة.",
+            "Check dates and guest capacity.",
+            "Tarihleri ve misafir kapasitesini kontrol edin.",
+          ),
+        );
+      const fingerprint = stayFingerprint(search);
+      const response = await api<Quote>(`/v1/availability?${query(search)}`);
+      if (activeSearch.current !== fingerprint) return;
+      setQuote(response);
+      quoteFingerprint.current = fingerprint;
+    });
+  }
+  async function begin(event: FormEvent) {
+    event.preventDefault();
+    await action.run(async () => {
+      if (
+        !accepted ||
+        !quote?.available ||
+        quoteFingerprint.current !== stayFingerprint(search)
+      )
+        throw new Error(
+          t(
+            "تحقق من التوفر مجددًا.",
+            "Please check availability again.",
+            "Müsaitliği yeniden kontrol edin.",
+          ),
+        );
+      const fingerprint = JSON.stringify({
+        search,
+        guest,
+        customerId: customer?.customer.id,
+      });
+      if (attempt.current?.fingerprint !== fingerprint)
+        attempt.current = {
+          fingerprint,
+          holdKey: crypto.randomUUID(),
+          checkoutKey: crypto.randomUUID(),
+        };
+      const current = attempt.current;
+      if (!current.holdId)
+        current.holdId = (
+          await api<{ id: string }>("/v1/holds", {
+            method: "POST",
+            idempotencyKey: current.holdKey,
+            body: {
+              roomTypeId: search.roomTypeId,
+              checkIn: search.checkIn,
+              checkOut: search.checkOut,
+              rooms: search.rooms,
+              guests: search.guests,
+            },
+          })
+        ).id;
+      const response = await api<Checkout>("/v1/checkout-sessions", {
+        method: "POST",
+        token: customer?.token,
+        idempotencyKey: current.checkoutKey,
+        body: { holdId: current.holdId, ...guest },
+      });
+      sessionStorage.setItem(
+        `raha-checkout:${response.id}`,
+        response.clientToken,
+      );
+      sessionStorage.setItem("raha-active-checkout", JSON.stringify(response));
+      setCheckout(response);
+      setStep(2);
+    });
+  }
+  const stages = [
+    t("الإقامة", "Your stay", "Konaklama"),
+    t("بيانات الضيف", "Guest details", "Misafir bilgileri"),
+    t("الدفع", "Payment", "Ödeme"),
+  ];
+  const FlowHeading = checkoutPage ? "h1" : "h2";
+  if (
+    checkoutPage &&
+    !search.hotelId &&
+    !checkout &&
+    !resume &&
+    !new URLSearchParams(location.search).has("checkout") &&
+    !sessionStorage.getItem("raha-checkout-reference")
+  )
+    return (
+      <div className="portal-root">
+        <CustomerHeader />
+        <main className="mx-auto max-w-3xl px-4 py-12">
+          <Empty
+            title={t(
+              "اختر إقامتك أولاً",
+              "Choose your stay first",
+              "Önce konaklamanızı seçin",
+            )}
+            action={
+              <a className="portal-button portal-button-primary" href="/book">
+                {t("عرض الفنادق", "Explore hotels", "Otelleri keşfedin")}
+              </a>
+            }
+          />
+        </main>
+      </div>
+    );
+  return (
+    <div className="portal-root">
+      <CustomerHeader />
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
+        {!checkoutPage && (
+          <>
+            <a
+              className="portal-button portal-button-secondary mb-6 rounded-full shadow-sm"
+              href="/book"
+            >
+              <ArrowLeft
+                size={18}
+                className="rtl:rotate-180"
+                aria-hidden="true"
+              />
+              {t("جميع الفنادق", "All hotels", "Tüm oteller")}
+            </a>
+            <h1 className="mb-3 text-3xl font-extrabold leading-[1.6] sm:text-5xl">
+              {hotel
+                ? name(hotel)
+                : content
+                  ? name(content)
+                  : t("تفاصيل الفندق", "Hotel details", "Otel ayrıntıları")}
+            </h1>
+            <p className="mb-6 flex items-center gap-2 text-sm text-olive">
+              <MapPin size={17} />
+              {cityLabel(hotel || content,t)}
+            </p>
+            <HotelGallery content={content} />
+            {content && (
+              <Panel
+                title={t("عن الفندق", "About the hotel", "Otel hakkında")}
+                className="mb-8"
+              >
+                <p className="text-sm leading-8 text-coffee/65">
+                  {t(...content.description)}
+                </p>
+                <ul className="mt-5 flex flex-wrap gap-2">
+                  {content.amenities.map((a) => (
+                    <li
+                      key={a[1]}
+                      className="rounded-xl bg-fawn-soft px-4 py-3 text-sm"
+                    >
+                      {t(...a)}
+                    </li>
+                  ))}
+                </ul>
+              </Panel>
+            )}
+            {!content && !hotel && !catalog.loading && (
+              <Alert>
+                {t(
+                  "لم يتم العثور على هذا الفندق.",
+                  "This hotel was not found.",
+                  "Bu otel bulunamadı.",
+                )}
+              </Alert>
+            )}
+          </>
+        )}
+        <div className="mb-10 grid gap-6 lg:grid-cols-[1fr_auto]">
+          <div>
+            <p className="eyebrow">
+              {t(
+                "إقامة مريحة، من البداية",
+                "A thoughtful stay, from the start",
+                "İlk adımdan itibaren konfor",
+              )}
+            </p>
+            <FlowHeading className="text-3xl font-extrabold leading-[1.5] sm:text-4xl">
+              {checkoutPage
+                ? t(
+                    "أكمل حجزك.",
+                    "Complete your reservation.",
+                    "Rezervasyonunuzu tamamlayın.",
+                  )
+                : t(
+                    "اختر غرفتك وتواريخ إقامتك.",
+                    "Choose your room and dates.",
+                    "Odanızı ve tarihlerinizi seçin.",
+                  )}
+            </FlowHeading>
+            <p className="mt-3 max-w-xl text-sm leading-8 text-coffee/60">
+              {t(
+                "اختر فندقك وتحقق من التوفر المباشر. احجز كضيف، أو سجل الدخول لحفظ حجوزاتك.",
+                "Find live availability and reserve your stay. Book as a guest, or sign in to keep your bookings together.",
+                "Müsait odaları bulun. Misafir olarak rezervasyon yapın veya giriş yapın.",
+              )}
+            </p>
+          </div>
+        </div>
+        <Alert>{action.error || catalog.error || config.error}</Alert>
+        {result?.status === "confirmed" && result.bookingId ? (
+          <Panel className="mx-auto max-w-3xl">
+            <AccountInvitation
+              bookingId={result.bookingId}
+              enabled={!customer}
+            />
+            <div className="grid justify-items-center gap-5 py-6 text-center">
+              <span className="grid h-20 w-20 place-items-center rounded-full bg-emerald-50 text-emerald-700">
+                <CheckCircle2 size={42} />
+              </span>
+              <p className="eyebrow mb-0">
+                {t(
+                  "ننتظر وصولك",
+                  "We look forward to welcoming you",
+                  "Sizi bekliyoruz",
+                )}
+              </p>
+              <h2 className="text-3xl font-extrabold">
+                {t(
+                  "تم تأكيد حجزك",
+                  "Your booking is confirmed",
+                  "Rezervasyonunuz onaylandı",
+                )}
+              </h2>
+              <Status value="confirmed" />
+              <p
+                className="break-all rounded-xl bg-porcelain p-4 font-mono text-sm"
+                dir="ltr"
+              >
+                {result.bookingId}
+              </p>
+              <p className="max-w-lg text-sm leading-8 text-coffee/60">
+                {t(
+                  "احتفظ برقم الحجز. بعد الدفع، لأي تعديل أو إلغاء يرجى التواصل مع الإدارة.",
+                  "Keep your booking reference. Contact support for any changes after payment.",
+                  "Rezervasyon numaranızı saklayın. Ödeme sonrası değişiklik için desteğe başvurun.",
+                )}
+              </p>
+              {result.accessRecoveryRequired && (
+                <Alert>
+                  {t(
+                    "حجزك مؤكد. استعد الوصول عبر بريد الحجز من صفحة حجوزاتي والدعم لعرض التفاصيل.",
+                    "Your booking is confirmed. Recover access using your booking email on My bookings & support to view its details.",
+                    "Rezervasyonunuz onaylandı. Ayrıntılar için Rezervasyonlarım sayfasından rezervasyon e-postanızla erişimi kurtarın.",
+                  )}
+                </Alert>
+              )}
+              <a
+                className="portal-button portal-button-primary"
+                href={`/account?booking=${result.bookingId}`}
+              >
+                {t(
+                  "عرض الحجز ومراسلة الدعم",
+                  "View booking & contact support",
+                  "Rezervasyonu görüntüle",
+                )}
+              </a>
+              <a className="portal-link" href="/book" onClick={clearCheckout}>
+                {t("حجز إقامة أخرى", "Book another stay", "Yeni rezervasyon")}
+              </a>
+            </div>
+          </Panel>
+        ) : result?.status === "manual_review" ? (
+          <Panel
+            title={t(
+              "الدفع قيد مراجعة الإدارة",
+              "Payment requires admin review",
+              "Ödeme inceleniyor",
+            )}
+          >
+            <Alert>
+              {t(
+                "هذا ليس تأكيدًا للإقامة. لا تعاود الدفع. تواصل مع الإدارة مع رقم جلسة الدفع.",
+                "This is not a confirmed stay. Do not pay again. Contact support with the checkout reference.",
+                "Bu onaylanmış bir rezervasyon değildir. Tekrar ödeme yapmayın.",
+              )}
+            </Alert>
+            <p className="mb-5 break-all font-mono text-sm" dir="ltr">
+              {checkout?.id || resume?.id}
+            </p>
+            <a
+              className="portal-button portal-button-primary"
+              href={whatsappUrl(directMessage(language))}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Headphones size={18} />
+              {t("تواصل مع الدعم", "Contact support", "Destek")}
+            </a>
+          </Panel>
+        ) : result?.status === "expired" ? (
+          <Panel
+            title={t(
+              "انتهت مهلة الحجز",
+              "Checkout expired",
+              "Rezervasyon süresi doldu",
+            )}
+          >
+            <Alert>
+              {t(
+                "انتهت صلاحية جلسة الحجز. إذا دفعت، تواصل مع الدعم قبل أي محاولة جديدة.",
+                "This session expired. If you paid, contact support before another attempt.",
+                "Oturum süresi doldu. Ödeme yaptıysanız önce destekle iletişime geçin.",
+              )}
+            </Alert>
+            <p className="mb-5 break-all font-mono text-sm" dir="ltr">
+              {checkout?.id || resume?.id}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {(checkout?.clientToken || resume?.token) && (
+                <Button busy={action.busy} onClick={() => void checkPayment()}>
+                  {t(
+                    "تحقق من حالة الدفع",
+                    "Check payment status",
+                    "Ödeme durumunu kontrol et",
+                  )}
+                </Button>
+              )}
+              <a
+                className="portal-button portal-button-secondary"
+                href={whatsappUrl(directMessage(language))}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Headphones size={18} />
+                {t("تواصل مع الدعم", "Contact support", "Destek")}
+              </a>
+              <Button
+                variant="secondary"
+                disabled={action.busy}
+                onClick={() => {
+                  clearCheckout();
+                  setCheckout(null);
+                  setResult(null);
+                  setQuote(null);
+                  attempt.current = null;
+                  location.assign("/book");
+                }}
+              >
+                {t(
+                  "بحث جديد بعد التحقق",
+                  "New search after checking",
+                  "Kontrolden sonra yeni arama",
+                )}
+              </Button>
+            </div>
+          </Panel>
+        ) : resume ? (
+          <Panel
+            title={t(
+              "تحقق من دفعك السابق",
+              "Verify your previous payment",
+              "Önceki ödemenizi doğrulayın",
+            )}
+          >
+            <Alert>
+              {t(
+                "لا تبدأ دفعة أخرى قبل التحقق من حالة الدفع. إذا لم تتمكن من التحقق، تواصل مع الدعم برقم الجلسة.",
+                "Do not start another payment before verifying this one. If verification is unavailable, contact support with this reference.",
+                "Önceki ödeme doğrulanmadan tekrar ödeme yapmayın. Destekle iletişime geçin.",
+              )}
+            </Alert>
+            <p className="mb-5 break-all font-mono text-sm" dir="ltr">
+              {resume.id}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {resume.token && (
+                <Button busy={action.busy} onClick={() => void checkPayment()}>
+                  {t(
+                    "تحقق من حالة الدفع",
+                    "Check payment status",
+                    "Ödeme durumunu kontrol et",
+                  )}
+                </Button>
+              )}
+              <a
+                className="portal-button portal-button-secondary"
+                href={whatsappUrl(directMessage(language))}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t("تواصل مع الدعم", "Contact support", "Destek")}
+              </a>
+            </div>
+          </Panel>
+        ) : (
+          <>
+            <ol
+              className="mb-8 grid grid-cols-3 gap-2"
+              aria-label={t(
+                "مراحل الحجز",
+                "Booking steps",
+                "Rezervasyon adımları",
+              )}
+            >
+              {stages.map((title, index) => (
+                <li
+                  key={title}
+                  aria-current={step === index ? "step" : undefined}
+                  className={`flex items-center gap-2 rounded-2xl px-3 py-4 text-xs font-bold sm:gap-3 sm:px-5 sm:text-sm ${step === index ? "bg-teal text-white" : "bg-fawn-soft/60 text-olive"}`}
+                >
+                  <span
+                    className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${step === index ? "bg-white/15" : "bg-paper"}`}
+                  >
+                    {step > index ? <Check size={14} /> : index + 1}
+                  </span>
+                  {title}
+                </li>
+              ))}
+            </ol>
+            <div className="grid items-start gap-6 lg:grid-cols-[1.5fr_1fr]">
+              <div className="grid gap-5">
+                {step === 0 && (
+                  <Panel
+                    title={t(
+                      "أين ستكون إقامتك؟",
+                      "Where will you stay?",
+                      "Nerede konaklayacaksınız?",
+                    )}
+                    subtitle={t(
+                      "أسعار وتوفر من الفندق، دون افتراضات.",
+                      "Real availability and rates, supplied by the hotel.",
+                      "Otel tarafından sağlanan güncel fiyatlar.",
+                    )}
+                  >
+                    {catalog.loading ? (
+                      <Loading />
+                    ) : catalog.error ? (
+                      <Button variant="secondary" onClick={catalog.refresh}>
+                        {t("إعادة المحاولة", "Try again", "Tekrar dene")}
+                      </Button>
+                    ) : (
+                      <form onSubmit={find} className="grid gap-5">
+                        {!hotel?.roomTypes?.length && (
+                          <p
+                            role="status"
+                            className="rounded-2xl border border-fawn bg-fawn-soft/60 p-4 text-sm leading-7 text-olive"
+                          >
+                            {t(
+                              "اختر تواريخك وعدد الضيوف. ستظهر أنواع الغرف والأسعار هنا بمجرد أن تضيفها الإدارة؛ لا يمكن متابعة الدفع قبل توفرها.",
+                              "Choose your dates and guest count. Admin-published room types and rates will appear here; checkout stays disabled until they are available.",
+                              "Tarih ve misafir sayısını seçin. Yönetimin eklediği oda türleri ve fiyatlar burada görünür; hazır olana kadar ödeme kapalıdır.",
+                            )}
+                          </p>
+                        )}
+                        <Field label={t("نوع الغرفة", "Room type", "Oda tipi")}>
+                          <select
+                            required
+                            className={field}
+                            disabled={!hotel?.roomTypes?.length}
+                            value={search.roomTypeId}
+                            onChange={(e) =>
+                              update("roomTypeId", e.target.value)
+                            }
+                          >
+                            <option value="">
+                              {!hotel?.roomTypes?.length
+                                ? t(
+                                    "بانتظار أنواع الغرف من الإدارة",
+                                    "Awaiting admin room options",
+                                    "Yönetimin oda seçenekleri bekleniyor",
+                                  )
+                                : t(
+                                    "اختر نوع الغرفة",
+                                    "Choose a room",
+                                    "Oda seçin",
+                                  )}
+                            </option>
+                            {hotel?.roomTypes?.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {name(r)} · {r.maxGuests}{" "}
+                                {t(
+                                  "ضيوف لكل غرفة",
+                                  "guests per room",
+                                  "misafir / oda",
+                                )}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label={t("تاريخ الوصول", "Check-in", "Giriş")}>
+                            <input
+                              className={field}
+                              type="date"
+                              required
+                              min={localDay()}
+                              value={search.checkIn}
+                              onChange={(e) =>
+                                update("checkIn", e.target.value)
+                              }
+                            />
+                          </Field>
+                          <Field
+                            label={t("تاريخ المغادرة", "Check-out", "Çıkış")}
+                          >
+                            <input
+                              className={field}
+                              type="date"
+                              required
+                              min={search.checkIn}
+                              value={search.checkOut}
+                              onChange={(e) =>
+                                update("checkOut", e.target.value)
+                              }
+                            />
+                          </Field>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4">
+                          <Field label={t("عدد الغرف", "Rooms", "Oda")}>
+                            <input
+                              className={field}
+                              type="number"
+                              required
+                              min={1}
+                              max={10}
+                              value={search.rooms}
+                              onChange={(e) =>
+                                update("rooms", Number(e.target.value))
+                              }
+                            />
+                          </Field>
+                          <Field label={t("عدد الضيوف", "Guests", "Misafir")}>
+                            <input
+                              className={field}
+                              type="number"
+                              required
+                              min={1}
+                              max={Math.min(
+                                50,
+                                (room?.maxGuests || 50) * search.rooms,
+                              )}
+                              value={search.guests}
+                              onChange={(e) =>
+                                update("guests", Number(e.target.value))
+                              }
+                            />
+                          </Field>
+                        </div>
+                        <Button
+                          type="submit"
+                          busy={action.busy}
+                          disabled={!room}
+                        >
+                          <CalendarDays size={18} />
+                          {t(
+                            "تحقق من التوفر",
+                            "Check availability",
+                            "Müsaitliği kontrol et",
+                          )}
+                        </Button>
+                      </form>
+                    )}
+                    {quote && (
+                      <div className="mt-6 border-t border-coffee/10 pt-6">
+                        {quote.available ? (
+                          <>
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                              <Status value="available" />
+                              <strong className="text-2xl text-teal">
+                                {sar(quote.totalHalalas || 0, language)}
+                              </strong>
+                            </div>
+                            {config.data?.mode === "unconfigured" ? (
+                              <Alert>
+                                {t(
+                                  "الدفع الإلكتروني غير مُفعّل بعد. تواصل مع فريق الحجز عبر واتساب.",
+                                  "Online payment is not configured yet. Contact our booking team on WhatsApp.",
+                                  "Online ödeme henüz hazır değil. WhatsApp üzerinden iletişime geçin.",
+                                )}
+                              </Alert>
+                            ) : (
+                              <Button
+                                disabled={!config.data}
+                                onClick={() => {
+                                  sessionStorage.setItem(
+                                    "raha-stay-selection",
+                                    JSON.stringify(search),
+                                  );
+                                  location.assign("/checkout");
+                                }}
+                              >
+                                {t(
+                                  "متابعة إلى بيانات الضيف",
+                                  "Continue to guest details",
+                                  "Misafir bilgilerine devam",
+                                )}
+                                <ArrowRight
+                                  size={17}
+                                  className="rtl:rotate-180"
+                                />
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <Empty
+                            title={t(
+                              "لا توجد غرف متاحة",
+                              "No availability for these dates",
+                              "Bu tarihlerde müsait oda yok",
+                            )}
+                            body={t(
+                              "جرّب تواريخ أخرى أو نوع غرفة مختلفًا.",
+                              "Try different dates or another room type.",
+                              "Farklı tarih veya oda deneyin.",
+                            )}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </Panel>
+                )}
+                {step === 1 && (
+                  <Panel
+                    title={t(
+                      "لنتعرف عليك",
+                      "A few details about you",
+                      "Misafir bilgileri",
+                    )}
+                    subtitle={
+                      customer
+                        ? customer.customer.email
+                        : t(
+                            "لا تحتاج إلى حساب لإتمام حجزك.",
+                            "You don’t need an account to book.",
+                            "Rezervasyon için hesap gerekmez.",
+                          )
+                    }
+                  >
+                    {!quote && (
+                      <Button
+                        variant="secondary"
+                        busy={action.busy}
+                        onClick={() => void find()}
+                      >
+                        {t(
+                          "تحقق من التوفر والسعر",
+                          "Recheck availability & price",
+                          "Müsaitlik ve fiyatı kontrol et",
+                        )}
+                      </Button>
+                    )}
+                    {quote && !quote.available && (
+                      <Alert>
+                        {t(
+                          "لم تعد الغرفة متاحة. ارجع للفندق واختر تواريخ أخرى.",
+                          "This room is no longer available. Return to the hotel and choose other dates.",
+                          "Oda artık müsait değil. Otele dönüp başka tarihler seçin.",
+                        )}
+                      </Alert>
+                    )}
+                    {!customer && (
+                      <a
+                        className="portal-link mb-5"
+                        href="/login?next=%2Fcheckout"
+                      >
+                        {t(
+                          "سجّل الدخول لحفظ الحجز في حسابك (اختياري)",
+                          "Sign in to save this booking to your account (optional)",
+                          "Rezervasyonu hesabınıza kaydetmek için giriş yapın (isteğe bağlı)",
+                        )}
+                      </a>
+                    )}
+                    <form onSubmit={begin} className="grid gap-5">
+                      <fieldset
+                        disabled={action.busy}
+                        className="grid min-w-0 gap-5"
+                      >
+                        <Field
+                          label={t("الاسم الكامل", "Full name", "Ad soyad")}
+                        >
+                          <input
+                            className={field}
+                            autoComplete="name"
+                            required
+                            minLength={2}
+                            maxLength={150}
+                            value={guest.guestName}
+                            onChange={(e) =>
+                              setGuest((g) => ({
+                                ...g,
+                                guestName: e.target.value,
+                              }))
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t(
+                            "البريد الإلكتروني",
+                            "Email address",
+                            "E-posta",
+                          )}
+                        >
+                          <input
+                            className={field}
+                            dir="ltr"
+                            type="email"
+                            autoComplete="email"
+                            required
+                            readOnly={!!customer}
+                            maxLength={254}
+                            value={guest.guestEmail}
+                            onChange={(e) =>
+                              setGuest((g) => ({
+                                ...g,
+                                guestEmail: e.target.value,
+                              }))
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t("رقم الهاتف", "Phone number", "Telefon")}
+                        >
+                          <input
+                            className={field}
+                            dir="ltr"
+                            type="tel"
+                            autoComplete="tel"
+                            required
+                            minLength={7}
+                            maxLength={30}
+                            value={guest.guestPhone}
+                            onChange={(e) =>
+                              setGuest((g) => ({
+                                ...g,
+                                guestPhone: e.target.value,
+                              }))
+                            }
+                          />
+                        </Field>
+                        <label className="flex items-start gap-3 rounded-2xl bg-fawn-soft/60 p-4 text-sm leading-8">
+                          <input
+                            required
+                            type="checkbox"
+                            checked={accepted}
+                            onChange={(e) => setAccepted(e.target.checked)}
+                            className="mt-2 h-5 w-5 shrink-0 accent-teal"
+                          />
+                          <span>
+                            {t(
+                              "أفهم أنني أدفع قيمة الإقامة كاملة، وبعد الدفع لا يمكن الإلغاء ذاتيًا، بل يجب التواصل مع الإدارة.",
+                              "I understand that I pay the full stay amount. After payment, cancellation is not self-service; I must contact support.",
+                              "Konaklamanın tamamını öderim. Ödeme sonrası iptal için destekle iletişime geçmeliyim.",
+                            )}
+                          </span>
+                        </label>
+                        <Button
+                          type="submit"
+                          busy={action.busy}
+                          disabled={
+                            !accepted ||
+                            !quote?.available ||
+                            quoteFingerprint.current !==
+                              stayFingerprint(search) ||
+                            !config.data ||
+                            config.data.mode === "unconfigured"
+                          }
+                        >
+                          {t(
+                            "متابعة إلى الدفع",
+                            "Continue to payment",
+                            "Ödemeye devam et",
+                          )}
+                          <ArrowRight size={17} className="rtl:rotate-180" />
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={action.busy}
+                          onClick={() =>
+                            location.assign(
+                              hotel ? hotelHref(hotel.slug) : "/book",
+                            )
+                          }
+                        >
+                          {t(
+                            "العودة للإقامة",
+                            "Back to your stay",
+                            "Konaklamaya dön",
+                          )}
+                        </Button>
+                      </fieldset>
+                    </form>
+                  </Panel>
+                )}
+                {step === 2 && checkout && (
+                  <PaymentPanel
+                    checkout={checkout}
+                    onResult={received}
+                    onCheck={() => void checkPayment()}
+                    checking={action.busy}
+                  />
+                )}
+                {result?.status === "pending" && (
+                  <Alert>
+                    {t(
+                      "لم يُؤكد الدفع بعد. لا تعاود الدفع إذا تم خصم المبلغ.",
+                      "Payment is not confirmed yet. Do not pay again if you were charged.",
+                      "Ödeme henüz doğrulanmadı. Ücret alındıysa tekrar ödemeyin.",
+                    )}
+                  </Alert>
+                )}
+              </div>
+              <aside className="grid gap-5 lg:sticky lg:top-6">
+                <Panel
+                  title={t(
+                    "ملخص إقامتك",
+                    "Your stay at a glance",
+                    "Konaklama özeti",
+                  )}
+                >
+                  <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-fawn-soft text-olive">
+                    <BedDouble size={28} />
+                  </div>
+                  <h3 className="text-xl font-extrabold leading-8">
+                    {displayHotel
+                      ? name(displayHotel)
+                      : t(
+                          "اختر إقامة تناسبك",
+                          "A stay that suits you",
+                          "Size uygun bir konaklama",
+                        )}
+                  </h3>
+                  <p className="mt-2 flex items-center gap-2 text-sm text-coffee/60">
+                    <MapPin size={16} />
+                    {displayHotel ? cityLabel(displayHotel,t) : t(
+                            "مكة والمدينة",
+                            "Makkah & Madinah",
+                            "Mekke ve Medine",
+                          )}
+                  </p>
+                  <dl className="mt-6 grid gap-4 border-y border-coffee/10 py-5 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <dt>{t("الغرفة", "Room", "Oda")}</dt>
+                      <dd className="text-end font-bold">
+                        {room ? name(room) : "—"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt>{t("الوصول", "Check-in", "Giriş")}</dt>
+                      <dd dir="ltr">{search.checkIn}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt>{t("المغادرة", "Check-out", "Çıkış")}</dt>
+                      <dd dir="ltr">{search.checkOut}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt>
+                        {t("الغرف / الضيوف", "Rooms / guests", "Oda / misafir")}
+                      </dt>
+                      <dd>
+                        {search.rooms} / {search.guests}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="mt-5 flex flex-wrap justify-between gap-2">
+                    <span className="text-sm">
+                      {t("إجمالي الإقامة", "Stay total", "Toplam")}
+                    </span>
+                    <strong className="text-xl text-teal">
+                      {checkout
+                        ? sar(checkout.amountHalalas, language)
+                        : quote?.available
+                          ? sar(quote.totalHalalas || 0, language)
+                          : "—"}
+                    </strong>
+                  </div>
+                </Panel>
+                <div className="flex items-start gap-3 rounded-3xl bg-teal p-5 text-white">
+                  <ShieldCheck size={24} className="mt-1 shrink-0 text-fawn" />
+                  <p className="text-sm leading-8">
+                    {t(
+                      "أسعار من الإدارة. دفع آمن. دعم بشري عندما تحتاجه.",
+                      "Admin-managed rates. Secure checkout. A real team when you need support.",
+                      "Güncel fiyatlar. Güvenli ödeme. İhtiyacınız olduğunda gerçek destek.",
+                    )}
+                  </p>
+                </div>
+              </aside>
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
 }

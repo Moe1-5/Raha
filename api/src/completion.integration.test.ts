@@ -24,8 +24,8 @@ async function staffSession(role: 'admin' | 'hotel_staff') {
 }
 
 async function fixture(allotment = 10) {
-  const hotelId = (await pool.query<{ id: string }>(`INSERT INTO hotels(slug,name_ar,name_en,name_tr,city,is_active)
-    VALUES($1,'فندق الاختبار','Completion Hotel','Test Otel','makkah',true) RETURNING id`, [`completion-${randomUUID()}`])).rows[0]!.id;
+  const hotelId = (await pool.query<{ id: string }>(`INSERT INTO hotels(slug,name_ar,name_en,name_tr,city,is_active,is_published)
+    VALUES($1,'فندق الاختبار','Completion Hotel','Test Otel','makkah',true,true) RETURNING id`, [`completion-${randomUUID()}`])).rows[0]!.id;
   const roomTypeId = (await pool.query<{ id: string }>(`INSERT INTO room_types(hotel_id,name_ar,name_en,name_tr,max_guests,is_active)
     VALUES($1,'غرفة مزدوجة','Double','Çift',2,true) RETURNING id`, [hotelId])).rows[0]!.id;
   await pool.query('INSERT INTO inventory_days(room_type_id,stay_date,allotment,price_halalas) VALUES($1,$2,$3,10000)', [roomTypeId, future(30), allotment]);

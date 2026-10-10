@@ -37,6 +37,8 @@ export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.en
     throw new Error('Moyasar requires matching test/live secret and publishable keys plus a webhook secret');
   }
   if (env.NODE_ENV !== 'production') return;
+  if (env.DEV_FINANCE_SIMULATION === 'true') throw new Error('Finance simulation must be disabled in production');
+  if (env.DEV_LOCAL_MAILPIT === 'true') throw new Error('Local review email inbox must be disabled in production');
   if (!env.BOOKING_ACCESS_SECRET || env.BOOKING_ACCESS_SECRET.length < 32) throw new Error('Production requires a private BOOKING_ACCESS_SECRET of at least 32 characters');
   if (env.DEV_BROWSER_MOCK === 'true') throw new Error('Development mock checkout must be disabled in production');
   if (env.ENABLE_LIVE_BOOKING === 'true' && (env.MOYASAR_LIVE !== 'true' || !env.MOYASAR_SECRET_KEY || !env.MOYASAR_PUBLISHABLE_KEY || !env.MOYASAR_WEBHOOK_SECRET)) {

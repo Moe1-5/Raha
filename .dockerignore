@@ -1,0 +1,14 @@
+.git
+.openai
+.agents
+.codex
+**/node_modules
+**/uploads
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/*.log
+**/*.tsbuildinfo
+**/.vite
+Raha_vid_demo.mp4

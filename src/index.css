@@ -16,15 +16,16 @@
 
   body {
     margin: 0;
-    min-width: 320px;
+    min-width: 0;
     min-height: 100vh;
     background: #fbf8f2;
     color: #211810;
-    font-family: Inter, Tajawal, Arial, sans-serif;
+    font-family: Inter, Cairo, Arial, sans-serif;
   }
 
   [dir="rtl"] body {
-    font-family: Tajawal, Arial, sans-serif;
+    font-family: Cairo, Arial, sans-serif;
+    font-weight: 800;
   }
 
   [dir="rtl"] h1,

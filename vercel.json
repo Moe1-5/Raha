@@ -3,7 +3,12 @@
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/hotels/:slug", "destination": "/" },
+    { "source": "/checkout", "destination": "/" },
     { "source": "/book", "destination": "/" },
+    { "source": "/account", "destination": "/" },
+    { "source": "/login", "destination": "/" },
+    { "source": "/register", "destination": "/" },
     { "source": "/admin", "destination": "/" },
     { "source": "/staff", "destination": "/" }
   ]

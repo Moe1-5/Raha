@@ -1,12 +1,67 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { BookingPage } from './portal/BookingPage';
-import { OperationsPage } from './portal/OperationsPage';
 import "./index.css";
-
+import "./portal/portal.css";
+const BookingPage = lazy(() =>
+  import("./portal/BookingPage").then((module) => ({
+    default: module.BookingPage,
+  })),
+);
+const AccountPage = lazy(() =>
+  import("./portal/customer/AccountPage").then((module) => ({
+    default: module.AccountPage,
+  })),
+);
+const OperationsPage = lazy(() =>
+  import("./portal/OperationsPage").then((module) => ({
+    default: module.OperationsPage,
+  })),
+);
+const path = window.location.pathname.replace(/\/$/, "");
+const HotelsPage = lazy(() =>
+  import("./portal/customer/HotelsPage").then((module) => ({
+    default: module.HotelsPage,
+  })),
+);
+const AuthPage = lazy(() =>
+  import("./portal/shared/AuthPage").then((module) => ({
+    default: module.AuthPage,
+  })),
+);
+const PasswordRecoveryPage = lazy(() => import('./portal/customer/PasswordRecoveryPage').then(module => ({ default: module.PasswordRecoveryPage })));
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-  {window.location.pathname.startsWith('/book') ? <BookingPage /> : window.location.pathname.startsWith('/admin') ? <OperationsPage role="admin" /> : window.location.pathname.startsWith('/staff') ? <OperationsPage role="hotel_staff" /> : <App />}
-  </React.StrictMode>
+    <Suspense
+      fallback={
+        <div
+          role="status"
+          className="min-h-screen bg-porcelain p-8 text-center text-coffee"
+        >
+          رحلة الراحة · Loading…
+        </div>
+      }
+    >
+      {path === "/checkout" ||
+      path.startsWith("/hotels/") ||
+      (path === "/book" &&
+        new URLSearchParams(location.search).has("checkout")) ? (
+        <BookingPage />
+      ) : path === "/book" ? (
+        <HotelsPage />
+      ) : path === "/login" || path === "/register" ? (
+        <AuthPage />
+      ) : path === '/forgot-password' ? (
+        <PasswordRecoveryPage />
+      ) : path === "/account" ? (
+        <AccountPage />
+      ) : /^\/admin(?:\/(?:ar|en))?$/.test(path) ? (
+        <OperationsPage role="admin" />
+      ) : /^\/staff(?:\/(?:ar|en))?$/.test(path) ? (
+        <OperationsPage role="hotel_staff" />
+      ) : (
+        <App />
+      )}
+    </Suspense>
+  </React.StrictMode>,
 );

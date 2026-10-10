@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { serverHost, validateRuntimeConfiguration, moyasarKeysMatchMode } from './config.js';
+import { financeSimulationEnabled } from './finance-security.js';
 
 test('server binds to loopback locally and all interfaces in production by default', () => {
   assert.equal(serverHost('development', ''), '127.0.0.1');
@@ -16,6 +17,7 @@ test('production starts only with safe private configuration and no development 
   assert.doesNotThrow(() => validateRuntimeConfiguration(env));
   assert.throws(() => validateRuntimeConfiguration({ ...env, BOOKING_ACCESS_SECRET: '' }), /BOOKING_ACCESS_SECRET/);
   assert.throws(() => validateRuntimeConfiguration({ ...env, DEV_BROWSER_MOCK: 'true' }), /mock checkout/);
+  assert.throws(() => validateRuntimeConfiguration({ ...env, DEV_FINANCE_SIMULATION: 'true' }), /Finance simulation/);
   assert.throws(() => validateRuntimeConfiguration({ ...env, ENABLE_LIVE_BOOKING: 'true' }), /Moyasar live configuration/);
   assert.throws(() => validateRuntimeConfiguration({ ...env, ALLOWED_ORIGINS: 'http://raha.example' }), /HTTPS/);
 });
@@ -35,4 +37,12 @@ test('Moyasar test/live keys cannot be mixed or silently fall back to mock mode'
   assert.throws(() => validateRuntimeConfiguration({ ...sandbox, MOYASAR_PUBLISHABLE_KEY: 'pk_live_fixture' }), /matching test\/live/);
   assert.throws(() => validateRuntimeConfiguration({ MOYASAR_SECRET_KEY: 'sk_test_fixture' }), /Moyasar/);
   assert.doesNotThrow(() => validateRuntimeConfiguration(sandbox));
+});
+
+test('finance simulation requires an explicit local environment, mock mode and no provider credentials', () => {
+  const local = { NODE_ENV:'development',DEV_FINANCE_SIMULATION:'true',DEV_BROWSER_MOCK:'true' };
+  assert.equal(financeSimulationEnabled(local),true);
+  for (const NODE_ENV of ['production','prod','',undefined]) assert.equal(financeSimulationEnabled({...local,NODE_ENV}),false);
+  for (const field of ['DEV_FINANCE_SIMULATION','DEV_BROWSER_MOCK']) assert.equal(financeSimulationEnabled({...local,[field]:'false'}),false);
+  for (const field of ['MOYASAR_LIVE','ENABLE_LIVE_BOOKING','MOYASAR_SECRET_KEY','MOYASAR_PUBLISHABLE_KEY','MOYASAR_WEBHOOK_SECRET']) assert.equal(financeSimulationEnabled({...local,[field]:'true'}),false);
 });

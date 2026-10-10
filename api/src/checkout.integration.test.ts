@@ -57,7 +57,7 @@ test('guest checkout, support, admin payment and settlement boundaries', async (
     const settlements = await app.inject({ method: 'GET', url: '/v1/admin/settlements', headers: admin });
     const entry = (settlements.json().settlements as { id: string; bookingId: string }[]).find(s => s.bookingId === paid.json().bookingId);
     assert.ok(entry);
-    const recorded = await app.inject({ method: 'PATCH', url: `/v1/admin/settlements/${entry.id}`, headers: admin, payload: { hotelShareHalalas: 16000, status: 'recorded', note: 'Contract rate verified manually.' } });
+    const recorded = await app.inject({ method: 'PATCH', url: `/v1/admin/settlements/${entry.id}`, headers: admin, payload: { hotelShareHalalas: 16000, status: 'recorded', note: 'Contract rate verified manually.',adminPassword:password,adminTotp:totpCode(totpSecret) } });
     assert.equal(recorded.statusCode, 200, recorded.body);
 
     const second = await newCheckout();

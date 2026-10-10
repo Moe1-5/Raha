@@ -6,18 +6,31 @@ The new local-only three-role reservation system lives in this worktree too. See
 
 ## Local development
 
-Requirements: Node.js 20.19 or newer.
+For the complete local reservation review (database + API + frontend), keep
+Docker Desktop open and run this from the repository root:
+
+```powershell
+docker compose up --watch
+```
+
+Open http://127.0.0.1:4177/book. Existing `api/.env` is loaded automatically;
+pending migrations and development reloads run inside the containers. See
+[LOCAL_DOCKER.md](LOCAL_DOCKER.md) for accounts, authenticator codes, environment
+overrides, preserved database data, and stopping/rebuilding. This is local review
+only, never a production deployment.
+
+For frontend-only development outside Docker, use Bun and Node.js 20.19 or newer.
 
 ```bash
-pnpm install
-pnpm dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
 Create a production build with:
 
 ```bash
-pnpm build
-pnpm preview
+bun run build
+bun run preview
 ```
 
 ## Deploying to Vercel

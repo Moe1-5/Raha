@@ -19,9 +19,9 @@ try {
   const adminHash = await hashPassword(adminPassword);
   const staffHash = await hashPassword(staffPassword);
   await transaction(async client => {
-    const hotel = await client.query<{ id: string }>(`INSERT INTO hotels (slug,name_ar,name_en,name_tr,city,is_active)
-      VALUES ('local-demo-hotel','فندق تجريبي — ليس حقيقيًا','LOCAL DEMO HOTEL — NOT REAL','YEREL DEMO OTEL — GERÇEK DEĞİL','makkah',true)
-      ON CONFLICT (slug) DO UPDATE SET is_active=true RETURNING id`);
+    const hotel = await client.query<{ id: string }>(`INSERT INTO hotels (slug,name_ar,name_en,name_tr,city,is_active,is_published)
+      VALUES ('local-demo-hotel','فندق تجريبي — ليس حقيقيًا','LOCAL DEMO HOTEL — NOT REAL','YEREL DEMO OTEL — GERÇEK DEĞİL','makkah',true,true)
+      ON CONFLICT (slug) DO UPDATE SET is_active=true,is_published=true RETURNING id`);
     const hotelId = hotel.rows[0]!.id;
     const room = await client.query<{ id: string }>(`SELECT id FROM room_types WHERE hotel_id=$1 AND name_en='Demo double room' LIMIT 1`, [hotelId]);
     let roomId = room.rows[0]?.id;

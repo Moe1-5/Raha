@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+uploads/
 
 # Production and local build output
 dist/

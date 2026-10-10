@@ -22,7 +22,7 @@ async function counts(db: Queryable, roomTypeId: string, date: string): Promise<
           WHERE h.room_type_id = $1 AND n.stay_date = $2 AND h.status = 'active' AND h.expires_at > now()) AS held,
        (SELECT COALESCE(SUM(b.room_count), 0)::text FROM bookings b
           JOIN booking_nights n ON n.booking_id = b.id
-          WHERE b.room_type_id = $1 AND n.stay_date = $2) AS booked`,
+          WHERE b.room_type_id = $1 AND n.stay_date = $2 AND b.status<>'cancelled') AS booked`,
     [roomTypeId, date]);
   return { held: Number(result.rows[0]!.held), booked: Number(result.rows[0]!.booked) };
 }

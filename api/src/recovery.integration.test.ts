@@ -9,8 +9,10 @@ import { createCheckout, mockCheckoutPayment, checkoutStatus } from './checkout.
 import { deliverPendingEmails, queueEmail, sendSmtpEmail, validateEmailConfiguration, type DeliveryEmail } from './notifications.js';
 import { tokenHash, hashPassword, newTotpSecret, totpCode } from './security.js';
 import { changeAccountPassword } from './account-credentials.js';
+import { databaseUrl, isProduction } from './config.js';
 
 test('encrypted email delivery, retries and single-use booking recovery', async () => {
+  assert.ok(!isProduction && /^\/raha_(?:remaining_test_[a-f0-9]+|test)$/.test(new URL(databaseUrl()).pathname), 'Dedicated disposable test database required');
   process.env.BOOKING_ACCESS_SECRET = 'recovery-integration-secret-with-at-least-32-characters';
   process.env.EMAIL_OUTBOX_KEY = randomBytes(32).toString('hex');
   process.env.EMAIL_FROM = 'raha@example.invalid';
@@ -104,12 +106,13 @@ test('encrypted email delivery, retries and single-use booking recovery', async 
     assert.equal(listing.json().notifications[0].encrypted_payload, undefined);
     assert.equal((await app.inject({ method: 'GET', url: '/v1/admin/notifications', headers: current })).statusCode, 401);
 
-    await queueEmail(pool, { kind: 'support_reply', key: `retry:${randomUUID()}`, recipient: 'guest@example.invalid', subject: 'Retry test', text: 'Test message' });
+    const retryKey = `retry:${randomUUID()}`;
+    await queueEmail(pool, { kind: 'support_reply', key: retryKey, recipient: 'guest@example.invalid', subject: 'Retry test', text: 'Test message' });
     for (let i = 0; i < 6; i++) {
       await deliverPendingEmails(async () => { throw new Error('private provider error should not be logged'); });
       await pool.query("UPDATE email_outbox SET available_at=now() WHERE state='pending'");
     }
-    const failed = (await pool.query<{ id: string }>("SELECT id FROM email_outbox WHERE state='failed' AND last_error_code='DELIVERY_FAILED'")).rows[0]!;
+    const failed = (await pool.query<{ id: string }>("SELECT id FROM email_outbox WHERE state='failed' AND last_error_code='DELIVERY_FAILED' AND deduplication_key=$1", [retryKey])).rows[0]!;
     assert.ok(failed);
     const retry = await app.inject({ method: 'POST', url: `/v1/admin/notifications/${failed.id}/retry`, headers: admin });
     assert.equal(retry.statusCode, 200, retry.body);

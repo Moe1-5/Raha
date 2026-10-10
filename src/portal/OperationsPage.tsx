@@ -1,142 +1,405 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { BedDouble, CalendarDays, ClipboardList, CreditCard, Headphones, Hotel as HotelIcon, LogOut, ShieldCheck, Users } from 'lucide-react';
-import { Brand } from '../components/Brand';
-import { api, localDay, sar, type Booking, type Hotel, type RoomType } from './api';
-
-type Role = 'admin' | 'hotel_staff';
-type Login = { token: string; user: { role: Role; email: string } };
-type Day = { roomTypeId: string; roomTypeName: string; date: string; allotment: number; blocked: number; held: number; booked: number; available: number; priceHalalas?: number };
-type Staff = { id: string; email: string; isActive: boolean; hotelIds: string[] };
-type SupportThread = { id: string; bookingId: string; guestName: string; guestEmail: string; hotelName: string; status: string };
-type Message = { id: string; senderKind: string; message: string; createdAt: string };
-type Exception = { id: string; reason: string; status: string; guestName: string; guestEmail: string; paymentId: string; amountHalalas: number; resolutionNote?: string };
-type Settlement = { id: string; bookingId: string; hotelName: string; grossHalalas: number; hotelShareHalalas: number | null; status: string; adminNote?: string };
-type AuditEvent = { id: number; actorEmail?: string; action: string; targetType: string; createdAt: string };
-
-const input = 'min-h-11 w-full rounded-xl border border-coffee/15 bg-white px-3 py-2 text-sm outline-none focus:border-teal focus:ring-2 focus:ring-teal/15';
-const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#196b51] px-4 py-2 text-sm font-black text-white disabled:opacity-50';
-const secondary = 'inline-flex min-h-10 items-center justify-center rounded-xl border border-coffee/15 bg-white px-3 py-2 text-xs font-black text-coffee';
-const card = 'rounded-3xl border border-coffee/10 bg-paper p-4 shadow-sm sm:p-6';
-const label = 'grid gap-1.5 text-xs font-black text-coffee/75';
-const names = (hotel: Hotel | RoomType) => hotel.nameEn;
-
-function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
-  return <section className={card}><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-black">{title}</h2>{action}</div>{children}</section>;
-}
-function Empty({ text }: { text: string }) { return <p className="rounded-xl bg-fawn-soft p-4 text-sm leading-6 text-coffee/65">{text}</p>; }
+import { useEffect, useState } from "react";
+import { readOperationsSession } from "./shared/operations-session";
+import { loginHref } from "./shared/auth-routing";
+import {
+  BedDouble,
+  Bell,
+  CalendarDays,
+  ClipboardList,
+  CreditCard,
+  Headphones,
+  Hotel,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  ShieldCheck,
+  Users,
+  X,
+} from "lucide-react";
+import { Brand } from "../components/Brand";
+import { api, type Hotel as HotelRecord, type Role, type Session } from "./api";
+import { PortalLocale, Languages, useLocale } from "./shared/Locale";
+import { useAction, useResource } from "./shared/hooks";
+import { Alert, Button, Field, Loading, PageTitle, field } from "./shared/ui";
+import { Catalog } from "./operations/Catalog";
+import { Inventory } from "./operations/Inventory";
+import { Bookings, Overview } from "./operations/Bookings";
+import { SupportInbox } from "./operations/SupportInbox";
+import { People, Security } from "./operations/People";
+import { Finance } from "./operations/Finance";
+import { Logs } from "./operations/Logs";
+import { operationsLocation, saveOperationsLocation } from './shared/operations-location';
 
 export function OperationsPage({ role }: { role: Role }) {
-  const [session, setSession] = useState<Login | null>(() => {
-    try { const raw = sessionStorage.getItem(`raha-${role}-session`); return raw ? JSON.parse(raw) as Login : null; } catch { return null; }
-  });
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [totp, setTotp] = useState('');
-  const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
-  const [hotels, setHotels] = useState<Hotel[]>([]); const [hotelId, setHotelId] = useState(''); const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
-  const [tab, setTab] = useState(role === 'admin' ? 'inventory' : 'stays');
-  const [date, setDate] = useState(localDay()); const [days, setDays] = useState<Day[]>([]);
-  const [roomTypeId, setRoomTypeId] = useState(''); const [allotment, setAllotment] = useState(0); const [price, setPrice] = useState(0); const [blocked, setBlocked] = useState(0);
-  const [bookings, setBookings] = useState<Booking[]>([]); const [kind, setKind] = useState<'arrivals' | 'departures'>('arrivals');
-  const [newHotel, setNewHotel] = useState({ slug: '', nameAr: '', nameEn: '', nameTr: '', city: 'makkah' });
-  const [newRoom, setNewRoom] = useState({ nameAr: '', nameEn: '', nameTr: '', maxGuests: 2 });
-  const [newStaff, setNewStaff] = useState({ email: '', password: '' }); const [staff, setStaff] = useState<Staff[]>([]); const [staffSecret, setStaffSecret] = useState('');
-  const [threads, setThreads] = useState<SupportThread[]>([]); const [threadId, setThreadId] = useState(''); const [messages, setMessages] = useState<Message[]>([]); const [reply, setReply] = useState('');
-  const [exceptions, setExceptions] = useState<Exception[]>([]); const [resolutionNote, setResolutionNote] = useState('');
-  const [settlements, setSettlements] = useState<Settlement[]>([]); const [settlementId, setSettlementId] = useState(''); const [share, setShare] = useState(''); const [settlementNote, setSettlementNote] = useState('');
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const token = session?.token;
-  const admin = role === 'admin';
-  const tabs = admin ? [
-    ['inventory', 'Hotels & inventory', HotelIcon], ['bookings', 'Bookings', BedDouble], ['staff', 'Staff', Users],
-    ['support', 'Support', Headphones], ['payments', 'Payment review', CreditCard], ['audit', 'Audit log', ClipboardList]
-  ] as const : [['stays', 'Arrivals & departures', CalendarDays], ['inventory', 'Room blocks', BedDouble]] as const;
-
-  const run = useCallback(async (task: () => Promise<void>, success?: string) => {
-    setBusy(true); setError(''); setNotice('');
-    try { await task(); if (success) setNotice(success); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  }, []);
-  const loadHotels = useCallback(async () => {
-    if (!token) return;
-    const response = await api<{ hotels: Hotel[] }>(admin ? '/v1/admin/hotels' : '/v1/staff/hotels', { token });
-    setHotels(response.hotels);
-    setHotelId(current => current && response.hotels.some(h => h.id === current) ? current : response.hotels[0]?.id || '');
-  }, [token, admin]);
-  const loadRooms = useCallback(async () => {
-    if (!token || !hotelId) { setRoomTypes([]); return; }
-    const path = admin ? `/v1/admin/hotels/${hotelId}/room-types` : `/v1/staff/hotels/${hotelId}/room-types`;
-    const response = await api<{ roomTypes: RoomType[] }>(path, { token });
-    setRoomTypes(response.roomTypes); setRoomTypeId(current => response.roomTypes.some(r => r.id === current) ? current : response.roomTypes[0]?.id || '');
-  }, [token, hotelId, admin]);
-  const loadCalendar = useCallback(async () => {
-    if (!token || !hotelId) return;
-    const path = admin ? `/v1/admin/hotels/${hotelId}/inventory` : `/v1/staff/hotels/${hotelId}/inventory`;
-    const result = await api<{ days: Day[] }>(`${path}?from=${date}&to=${date}`, { token }); setDays(result.days);
-  }, [token, hotelId, date, admin]);
-  const loadBookings = useCallback(async () => {
-    if (!token) return;
-    const path = admin ? `/v1/admin/bookings?from=${date}&to=${date}${hotelId ? `&hotelId=${hotelId}` : ''}` : `/v1/staff/hotels/${hotelId}/stays?date=${date}&kind=${kind}`;
-    const result = await api<{ bookings: Booking[] }>(path, { token }); setBookings(result.bookings);
-  }, [token, admin, date, hotelId, kind]);
-
-  useEffect(() => {
-    document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr';
-    document.title = `${admin ? 'Raha admin' : 'Hotel staff'} | Rihlat Al Raha`;
-    let robots = document.querySelector('meta[name="robots"]');
-    if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots); }
-    robots.setAttribute('content', 'noindex,nofollow');
-  }, [admin]);
-  useEffect(() => { if (token) loadHotels().catch(e => setError(e.message)); }, [token, loadHotels]);
-  useEffect(() => { if (token && hotelId) loadRooms().catch(e => setError(e.message)); }, [token, hotelId, loadRooms]);
-  useEffect(() => { if (token && hotelId && tab === 'inventory') loadCalendar().catch(e => setError(e.message)); }, [token, hotelId, tab, loadCalendar]);
-  useEffect(() => { if (token && (admin || hotelId) && (tab === 'bookings' || tab === 'stays')) loadBookings().catch(e => setError(e.message)); }, [token, hotelId, tab, loadBookings, admin]);
-  useEffect(() => {
-    if (!token || !admin) return;
-    const loaders: Record<string, () => Promise<void>> = {
-      staff: async () => { const r = await api<{ staff: Staff[] }>('/v1/admin/staff', { token }); setStaff(r.staff); },
-      support: async () => { const r = await api<{ threads: SupportThread[] }>('/v1/admin/support', { token }); setThreads(r.threads); },
-      payments: async () => { const [e, s] = await Promise.all([api<{ exceptions: Exception[] }>('/v1/admin/payment-exceptions', { token }), api<{ settlements: Settlement[] }>('/v1/admin/settlements', { token })]); setExceptions(e.exceptions); setSettlements(s.settlements); },
-      audit: async () => { const r = await api<{ events: AuditEvent[] }>('/v1/admin/audit', { token }); setEvents(r.events); }
-    };
-    loaders[tab]?.().catch(e => setError(e.message));
-  }, [token, tab, admin]);
-  useEffect(() => { if (threadId && token) api<{ messages: Message[] }>(`/v1/admin/support/${threadId}`, { token }).then(r => setMessages(r.messages)).catch(e => setError(e.message)); }, [threadId, token]);
-
-  async function login(event: FormEvent) {
-    event.preventDefault(); await run(async () => {
-      const response = await api<Login>('/v1/auth/login', { method: 'POST', body: { email, password, totp } });
-      if (response.user.role !== role) throw new Error(`This account belongs to the ${response.user.role} portal.`);
-      sessionStorage.setItem(`raha-${role}-session`, JSON.stringify(response)); setSession(response); setPassword(''); setTotp('');
-    });
+  return (
+    <PortalLocale operations>
+      <Operations role={role} />
+    </PortalLocale>
+  );
+}
+function Operations({ role }: { role: Role }) {
+  const { t, name, language } = useLocale(),
+    admin = role === "admin",
+    action = useAction();
+  const [session, setSession] = useState<Session | null>(() =>
+      readOperationsSession(role),
+    ),
+    [verified, setVerified] = useState(false),
+    [menu, setMenu] = useState(false),
+    [hotelId, setHotelId] = useState(()=>operationsLocation(location.search,admin).hotelId),
+    [tab, setTab] = useState(()=>operationsLocation(location.search,admin).tab);
+  const tabs = admin
+    ? [
+        {
+          id: "overview",
+          title: t("نظرة عامة", "Overview", "Genel bakış"),
+          icon: LayoutDashboard,
+        },
+        {
+          id: "catalog",
+          title: t("الفنادق والغرف", "Hotels & rooms", "Oteller ve odalar"),
+          icon: Hotel,
+        },
+        {
+          id: "inventory",
+          title: t(
+            "التوفر والأسعار",
+            "Availability & rates",
+            "Müsaitlik ve fiyatlar",
+          ),
+          icon: CalendarDays,
+        },
+        {
+          id: "bookings",
+          title: t("الحجوزات", "Reservations", "Rezervasyonlar"),
+          icon: BedDouble,
+        },
+        {
+          id: "support",
+          title: t("خدمة العملاء", "Customer support", "Müşteri desteği"),
+          icon: Headphones,
+        },
+        {
+          id: "staff",
+          title: t("الموظفون", "Hotel staff", "Personel"),
+          icon: Users,
+        },
+        {
+          id: "customers",
+          title: t("العملاء", "Customers", "Misafirler"),
+          icon: Users,
+        },
+        {
+          id: "finance",
+          title: t(
+            "الدفع والتسويات",
+            "Payments & ledger",
+            "Ödemeler ve kayıtlar",
+          ),
+          icon: CreditCard,
+        },
+        {
+          id: "notifications",
+          title: t("الإشعارات", "Notifications", "Bildirimler"),
+          icon: Bell,
+        },
+        {
+          id: "audit",
+          title: t("سجل العمليات", "Audit trail", "İşlem geçmişi"),
+          icon: ClipboardList,
+        },
+        {
+          id: "security",
+          title: t("أمان الحساب", "Account security", "Hesap güvenliği"),
+          icon: ShieldCheck,
+        },
+      ]
+    : [
+        {
+          id: "overview",
+          title: t(
+            "وصول ومغادرة",
+            "Arrivals & departures",
+            "Giriş ve çıkışlar",
+          ),
+          icon: LayoutDashboard,
+        },
+        {
+          id: "inventory",
+          title: t("حجب الغرف", "Offline room blocks", "Oda blokları"),
+          icon: BedDouble,
+        },
+        {
+          id: "security",
+          title: t("أمان الحساب", "Account security", "Hesap güvenliği"),
+          icon: ShieldCheck,
+        },
+      ];
+  const hotels = useResource<{ hotels: HotelRecord[] }>(
+    session && verified
+      ? admin
+        ? "/v1/admin/hotels"
+        : "/v1/staff/hotels"
+      : null,
+    session?.token,
+  );
+  function clearSession() {
+    sessionStorage.removeItem(`raha-${role}-session`);
+    setSession(null);
+    setVerified(false);
+    setMenu(false);
+    setHotelId("");
   }
-  async function logout() { if (token) api('/v1/auth/logout', { method: 'POST', token }).catch(() => {}); sessionStorage.removeItem(`raha-${role}-session`); setSession(null); }
-  async function createHotel(event: FormEvent) { event.preventDefault(); await run(async () => { await api('/v1/admin/hotels', { method: 'POST', token, body: newHotel }); await loadHotels(); setNewHotel({ slug: '', nameAr: '', nameEn: '', nameTr: '', city: 'makkah' }); }, 'Hotel created inactive. Add room types, inventory and verify the hotel before activation.'); }
-  async function createRoom(event: FormEvent) { event.preventDefault(); await run(async () => { await api(`/v1/admin/hotels/${hotelId}/room-types`, { method: 'POST', token, body: newRoom }); await loadRooms(); setNewRoom({ nameAr: '', nameEn: '', nameTr: '', maxGuests: 2 }); }, 'Room type created inactive.'); }
-  async function updateDay(event: FormEvent) { event.preventDefault(); await run(async () => { if (admin) await api(`/v1/admin/room-types/${roomTypeId}/inventory/${date}`, { method: 'PUT', token, body: { allotment, priceHalalas: Math.round(price * 100) } }); else await api(`/v1/staff/hotels/${hotelId}/room-types/${roomTypeId}/blocks/${date}`, { method: 'PUT', token, body: { blocked } }); await loadCalendar(); }, 'Inventory updated.'); }
-  async function createStaff(event: FormEvent) { event.preventDefault(); await run(async () => { const r = await api<{ totpSecret: string }>('/v1/admin/staff', { method: 'POST', token, body: { ...newStaff, hotelIds: [hotelId] } }); setStaffSecret(r.totpSecret); setNewStaff({ email: '', password: '' }); const s = await api<{ staff: Staff[] }>('/v1/admin/staff', { token }); setStaff(s.staff); }, 'Staff created. Share the TOTP secret securely once.'); }
-  async function changeBooking(booking: Booking, action: string) { await run(async () => { await api(`/v1/staff/hotels/${hotelId}/bookings/${booking.id}/${action}`, { method: 'POST', token }); await loadBookings(); }, 'Stay status updated.'); }
-  async function sendReply(event: FormEvent) { event.preventDefault(); await run(async () => { await api(`/v1/admin/support/${threadId}/replies`, { method: 'POST', token, body: { message: reply } }); setReply(''); const r = await api<{ messages: Message[] }>(`/v1/admin/support/${threadId}`, { token }); setMessages(r.messages); }, 'Reply recorded. Note: no external email or SMS is sent yet.'); }
-  async function closeThread() { await run(async () => { await api(`/v1/admin/support/${threadId}/close`, { method: 'POST', token }); const r = await api<{ threads: SupportThread[] }>('/v1/admin/support', { token }); setThreads(r.threads); }, 'Support request closed.'); }
-  async function resolveException(id: string) { await run(async () => { await api(`/v1/admin/payment-exceptions/${id}/resolve`, { method: 'POST', token, body: { note: resolutionNote } }); setResolutionNote(''); const r = await api<{ exceptions: Exception[] }>('/v1/admin/payment-exceptions', { token }); setExceptions(r.exceptions); }, 'Exception marked resolved. This does not itself refund a payment.'); }
-  async function updateSettlement(event: FormEvent, status: string) { event.preventDefault(); await run(async () => { await api(`/v1/admin/settlements/${settlementId}`, { method: 'PATCH', token, body: { hotelShareHalalas: Math.round(Number(share) * 100), status, note: settlementNote } }); const r = await api<{ settlements: Settlement[] }>('/v1/admin/settlements', { token }); setSettlements(r.settlements); }, 'Ledger updated. This does not transfer funds.'); }
+  useEffect(() => {
+    if (!session) return;
+    const expired = (event: Event) => {
+      if ((event as CustomEvent).detail === session.token) {
+        clearSession();
+        action.setError(
+          t(
+            "انتهت جلسة الدخول.",
+            "Your session expired.",
+            "Oturumunuz sona erdi.",
+          ),
+        );
+      }
+    };
+    window.addEventListener("raha-session-expired", expired);
+    const timer = setTimeout(
+      clearSession,
+      Math.max(0, session.expiresAt - Date.now()),
+    );
+    let alive = true;
+    api<{ user: Session["user"] }>("/v1/auth/me", { token: session.token })
+      .then((response) => {
+        if (!alive) return;
+        if (response.user.role !== role) clearSession();
+        else setVerified(true);
+      })
+      .catch((e) => {
+        if (alive) {
+          clearSession();
+          action.setError(e.message);
+        }
+      });
+    return () => {
+      alive = false;
+      window.removeEventListener("raha-session-expired", expired);
+      clearTimeout(timer);
+    };
+  }, [session, role]);
+  useEffect(() => {
+    if (
+      !admin &&
+      hotels.data &&
+      !hotels.data.hotels.some((h) => h.id === hotelId)
+    )
+      setHotelId(hotels.data.hotels[0]?.id || "");
+  }, [hotels.data, admin, hotelId]);
 
-  if (!session) return <div className="min-h-screen bg-porcelain text-coffee-deep"><header className="border-b bg-paper px-4 py-3"><div className="mx-auto max-w-5xl"><Brand /></div></header><main className="mx-auto max-w-md px-4 py-14"><div className={card}><div className="mb-5 flex items-center gap-3"><ShieldCheck className="text-teal"/><h1 className="text-2xl font-black">{admin ? 'Raha admin' : 'Hotel staff'}</h1></div><p className="mb-5 text-sm leading-7 text-coffee/60">Sign in with your password and six-digit authenticator code.</p>{error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}<form onSubmit={login} className="grid gap-4"><label className={label}>Email<input required type="email" autoComplete="username" className={input} value={email} onChange={e => setEmail(e.target.value)}/></label><label className={label}>Password<input required type="password" autoComplete="current-password" className={input} value={password} onChange={e => setPassword(e.target.value)}/></label><label className={label}>Authenticator code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} className={input} value={totp} onChange={e => setTotp(e.target.value)}/></label><button disabled={busy} className={button}>Sign in</button></form><a href="/" className="mt-5 inline-block text-sm text-teal underline">Back to website</a></div></main></div>;
-
-  return <div className="min-h-screen bg-porcelain text-coffee-deep"><header className="border-b border-coffee/10 bg-paper"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3"><Brand/><div className="flex items-center gap-3 text-xs font-bold"><span className="hidden sm:inline">{session.user.email}</span><a href="/" className={secondary}>Website</a><button className={secondary} onClick={logout}><LogOut size={15}/>Sign out</button></div></div></header>
-    <main className="mx-auto max-w-7xl px-4 py-7 sm:px-6"><div className="mb-6"><p className="eyebrow">RIHLAT AL RAHA</p><h1 className="text-3xl font-black">{admin ? 'Administration' : 'Hotel operations'}</h1></div>
-      <nav className="mb-6 flex gap-2 overflow-x-auto pb-2" aria-label="Portal sections">{tabs.map(([id, title, Icon]) => <button key={id} onClick={() => setTab(id)} className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-4 text-sm font-black ${tab === id ? 'bg-teal text-white' : 'bg-paper text-coffee'}`}><Icon size={17}/>{title}</button>)}</nav>
-      {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}{notice && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
-      {(tab === 'inventory' || tab === 'bookings' || tab === 'stays' || tab === 'staff') && <div className="mb-5 grid gap-3 sm:grid-cols-[1fr_auto]"><label className={label}>Hotel<select className={input} value={hotelId} onChange={e => setHotelId(e.target.value)}><option value="">Select hotel</option>{hotels.map(h => <option key={h.id} value={h.id}>{names(h)} · {h.city}{h.isActive === false ? ' · inactive' : ''}</option>)}</select></label>{tab !== 'staff' && <label className={label}>Date<input type="date" className={input} value={date} onChange={e => setDate(e.target.value)}/></label>}</div>}
-      {tab === 'inventory' && <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
-        <Panel title={admin ? 'Nightly allotment & rate' : 'Block offline rooms'}><form onSubmit={updateDay} className="grid gap-3"><label className={label}>Room type<select required className={input} value={roomTypeId} onChange={e => setRoomTypeId(e.target.value)}><option value="">Select</option>{roomTypes.map(r => <option key={r.id} value={r.id}>{names(r)}</option>)}</select></label>{admin ? <div className="grid grid-cols-2 gap-3"><label className={label}>Allotment<input required type="number" min="0" max="10000" className={input} value={allotment} onChange={e => setAllotment(Number(e.target.value))}/></label><label className={label}>Nightly rate (SAR)<input required type="number" min="0" step="0.01" className={input} value={price} onChange={e => setPrice(Number(e.target.value))}/></label></div> : <label className={label}>Rooms blocked for offline use<input required type="number" min="0" className={input} value={blocked} onChange={e => setBlocked(Number(e.target.value))}/></label>}<button disabled={busy || !roomTypeId} className={button}>Save day</button></form></Panel>
-        <Panel title={`Availability · ${date}`} action={<button className={secondary} onClick={() => run(loadCalendar)}>Refresh</button>}>{days.length ? <div className="grid gap-2">{days.map(d => <div key={d.roomTypeId} className="rounded-xl bg-fawn-soft p-3 text-sm"><strong>{d.roomTypeName}</strong><p className="mt-1">{d.available} available · {d.booked} booked · {d.held} held · {d.blocked} blocked / {d.allotment} allotment</p>{admin && <p className="mt-1 font-black">{sar(d.priceHalalas || 0)} / night</p>}</div>)}</div> : <Empty text="No inventory set for this day."/>}</Panel>
-        {admin && <><Panel title="Hotels"><div className="grid gap-2">{hotels.map(h => <div key={h.id} className="flex items-center justify-between gap-3 rounded-xl bg-fawn-soft p-3 text-sm"><div><strong>{names(h)}</strong><p>{h.city} · {h.isActive ? 'Active' : 'Inactive'}</p></div><button disabled={busy} className={secondary} onClick={() => run(async () => { await api(`/v1/admin/hotels/${h.id}`, { method: 'PATCH', token, body: { isActive: !h.isActive } }); await loadHotels(); }, 'Hotel updated.')}>{h.isActive ? 'Deactivate' : 'Activate'}</button></div>)}</div><form onSubmit={createHotel} className="mt-5 grid gap-3 border-t border-coffee/10 pt-5"><h3 className="font-black">Add hotel</h3><label className={label}>Slug<input required pattern="[a-z0-9]+(-[a-z0-9]+)*" className={input} value={newHotel.slug} onChange={e => setNewHotel({ ...newHotel, slug: e.target.value })}/></label>{(['nameAr','nameEn','nameTr'] as const).map(k => <label key={k} className={label}>{k}<input required minLength={2} className={input} value={newHotel[k]} onChange={e => setNewHotel({ ...newHotel, [k]: e.target.value })}/></label>)}<label className={label}>City<select className={input} value={newHotel.city} onChange={e => setNewHotel({ ...newHotel, city: e.target.value })}><option value="makkah">Makkah</option><option value="madinah">Madinah</option></select></label><button disabled={busy} className={button}>Create inactive hotel</button></form></Panel>
-        <Panel title="Room types">{roomTypes.length ? <div className="grid gap-2">{roomTypes.map(r => <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl bg-fawn-soft p-3 text-sm"><div><strong>{names(r)}</strong><p>Max {r.maxGuests} guests · {r.isActive ? 'Active' : 'Inactive'}</p></div><button disabled={busy} className={secondary} onClick={() => run(async () => { await api(`/v1/admin/room-types/${r.id}`, { method: 'PATCH', token, body: { isActive: !r.isActive } }); await loadRooms(); }, 'Room updated.')}>{r.isActive ? 'Deactivate' : 'Activate'}</button></div>)}</div> : <Empty text="Select a hotel and add room types."/>}<form onSubmit={createRoom} className="mt-5 grid gap-3 border-t border-coffee/10 pt-5"><h3 className="font-black">Add room type</h3>{(['nameAr','nameEn','nameTr'] as const).map(k => <label key={k} className={label}>{k}<input required minLength={2} className={input} value={newRoom[k]} onChange={e => setNewRoom({ ...newRoom, [k]: e.target.value })}/></label>)}<label className={label}>Maximum guests<input required type="number" min="1" max="20" className={input} value={newRoom.maxGuests} onChange={e => setNewRoom({ ...newRoom, maxGuests: Number(e.target.value) })}/></label><button disabled={busy || !hotelId} className={button}>Create inactive room type</button></form></Panel></>}
-      </div>}
-      {(tab === 'bookings' || tab === 'stays') && <Panel title={admin ? 'Bookings in selected date range' : `${kind === 'arrivals' ? 'Arrivals' : 'Departures'} · ${date}`} action={<div className="flex gap-2">{!admin && <button className={secondary} onClick={() => setKind(kind === 'arrivals' ? 'departures' : 'arrivals')}>Show {kind === 'arrivals' ? 'departures' : 'arrivals'}</button>}<button className={secondary} onClick={() => run(loadBookings)}>Refresh</button></div>}>{bookings.length ? <div className="grid gap-3 md:grid-cols-2">{bookings.map(b => <article key={b.id} className="rounded-2xl border border-coffee/10 p-4 text-sm"><div className="flex justify-between gap-3"><strong>{b.guestName}</strong><span className="rounded-full bg-fawn-soft px-2 py-1 text-xs font-bold">{b.status}</span></div><p className="mt-2 text-coffee/65">{b.checkIn} → {b.checkOut} · {b.rooms} rooms · {b.guests} guests</p><p className="mt-1">{b.roomTypeName} {b.hotelName && `· ${b.hotelName}`}</p><p className="mt-1" dir="ltr">{b.guestPhone}</p>{admin && <><p className="mt-1 text-coffee/60">{b.guestEmail}</p><p className="font-black">{sar(b.totalHalalas || 0)}</p></>}<p className="mt-2 break-all text-xs text-coffee/45">{b.id}</p>{!admin && <div className="mt-4 flex flex-wrap gap-2">{(['check-in','check-out','no-show'] as const).map(action => <button key={action} disabled={busy} onClick={() => changeBooking(b, action)} className={secondary}>{action}</button>)}</div>}</article>)}</div> : <Empty text="No stays found for the selected hotel and date."/>}</Panel>}
-      {tab === 'staff' && <div className="grid gap-5 lg:grid-cols-2"><Panel title="Add hotel staff"><form onSubmit={createStaff} className="grid gap-3"><label className={label}>Email<input required type="email" className={input} value={newStaff.email} onChange={e => setNewStaff({ ...newStaff, email: e.target.value })}/></label><label className={label}>Temporary password (16+ characters)<input required type="password" minLength={16} className={input} value={newStaff.password} onChange={e => setNewStaff({ ...newStaff, password: e.target.value })}/></label><p className="text-xs text-coffee/60">The new account is assigned to the selected hotel.</p><button disabled={busy || !hotelId} className={button}>Create staff account</button></form>{staffSecret && <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm"><strong>Show once — authenticator secret:</strong><p className="mt-2 break-all font-mono">{staffSecret}</p><button className={secondary + ' mt-2'} onClick={() => setStaffSecret('')}>I saved this securely</button></div>}</Panel><Panel title="Staff accounts">{staff.length ? <div className="grid gap-2">{staff.map(s => <div key={s.id} className="rounded-xl bg-fawn-soft p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{s.email}</strong><span>{s.isActive ? 'Active' : 'Inactive'}</span></div><p className="mt-1 text-xs">{s.hotelIds.map(id => hotels.find(h => h.id === id)?.nameEn || id).join(', ')}</p><div className="mt-3 flex flex-wrap gap-2"><button className={secondary} disabled={busy} onClick={() => run(async () => { await api(`/v1/admin/staff/${s.id}`, { method: 'PATCH', token, body: { isActive: !s.isActive } }); const r = await api<{ staff: Staff[] }>('/v1/admin/staff', { token }); setStaff(r.staff); })}>{s.isActive ? 'Deactivate' : 'Activate'}</button><button className={secondary} disabled={busy || !hotelId} onClick={() => run(async () => { await api(`/v1/admin/staff/${s.id}/hotels`, { method: 'PUT', token, body: { hotelIds: [hotelId] } }); const r = await api<{ staff: Staff[] }>('/v1/admin/staff', { token }); setStaff(r.staff); }, 'Hotel assignment replaced.')}>Assign selected hotel only</button></div></div>)}</div> : <Empty text="No hotel staff accounts."/>}</Panel></div>}
-      {tab === 'support' && <div className="grid gap-5 lg:grid-cols-[.8fr_1.2fr]"><Panel title="Customer requests">{threads.length ? <div className="grid gap-2">{threads.map(t => <button key={t.id} onClick={() => setThreadId(t.id)} className={`rounded-xl p-3 text-start text-sm ${threadId === t.id ? 'bg-teal text-white' : 'bg-fawn-soft'}`}><strong>{t.guestName}</strong><p>{t.hotelName} · {t.status}</p><p className="break-all text-xs">{t.guestEmail}</p></button>)}</div> : <Empty text="No customer support requests."/>}</Panel><Panel title="Conversation">{threadId ? <><div className="grid max-h-96 gap-3 overflow-y-auto">{messages.map(m => <div key={m.id} className={`rounded-xl p-3 text-sm ${m.senderKind === 'admin' ? 'bg-teal/10' : 'bg-fawn-soft'}`}><strong>{m.senderKind}</strong><p className="mt-1 whitespace-pre-wrap">{m.message}</p><time className="text-xs text-coffee/50">{new Date(m.createdAt).toLocaleString()}</time></div>)}</div>{threads.find(t => t.id === threadId)?.status === 'open' && <><form onSubmit={sendReply} className="mt-4 grid gap-3"><textarea required minLength={5} maxLength={4000} className={input + ' min-h-28'} value={reply} onChange={e => setReply(e.target.value)}/><button disabled={busy} className={button}>Record reply</button></form><button disabled={busy} className={secondary + ' mt-3'} onClick={closeThread}>Close request</button></>}<p className="mt-3 text-xs text-amber-700">Replies are visible only inside this portal; email/SMS notifications are not connected.</p></> : <Empty text="Select a request."/>}</Panel></div>}
-      {tab === 'payments' && <div className="grid gap-5 lg:grid-cols-2"><Panel title="Payment exceptions"><p className="mb-4 text-xs leading-6 text-coffee/60">A late, duplicate or mismatched paid payment never creates a booking automatically. Verify directly with Moyasar and record the external resolution.</p>{exceptions.length ? <div className="grid gap-3">{exceptions.map(e => <div key={e.id} className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm"><div className="flex justify-between gap-2"><strong>{e.reason}</strong><span>{e.status}</span></div><p>{e.guestName} · {sar(e.amountHalalas)}</p><p className="break-all text-xs">{e.paymentId}</p>{e.status === 'open' && <><textarea className={input + ' mt-3 min-h-20'} placeholder="Explain the external refund or resolution (10+ chars)" value={resolutionNote} onChange={ev => setResolutionNote(ev.target.value)}/><button disabled={busy || resolutionNote.trim().length < 10} onClick={() => resolveException(e.id)} className={button + ' mt-2'}>Mark externally resolved</button></>}{e.resolutionNote && <p className="mt-2 text-xs">{e.resolutionNote}</p>}</div>)}</div> : <Empty text="No payment exceptions."/>}</Panel><Panel title="Hotel settlement ledger"><p className="mb-4 text-xs leading-6 text-coffee/60">Raha receives the full payment. This ledger is a manual record only; it does not send payouts.</p>{settlements.length ? <div className="grid gap-2">{settlements.map(s => <button key={s.id} onClick={() => { setSettlementId(s.id); setShare(s.hotelShareHalalas === null ? '' : String(s.hotelShareHalalas / 100)); setSettlementNote(s.adminNote || ''); }} className={`rounded-xl p-3 text-start text-sm ${settlementId === s.id ? 'bg-teal text-white' : 'bg-fawn-soft'}`}><strong>{s.hotelName}</strong><p>{sar(s.grossHalalas)} gross · {s.status}</p><p className="break-all text-xs">{s.bookingId}</p></button>)}</div> : <Empty text="No settlement entries."/>}{settlementId && <form className="mt-5 grid gap-3 border-t border-coffee/10 pt-5" onSubmit={e => updateSettlement(e, 'recorded')}><label className={label}>Hotel share (SAR)<input required type="number" min="0" step="0.01" className={input} value={share} onChange={e => setShare(e.target.value)}/></label><label className={label}>Note<textarea required minLength={5} className={input + ' min-h-20'} value={settlementNote} onChange={e => setSettlementNote(e.target.value)}/></label><div className="flex flex-wrap gap-2"><button disabled={busy} className={button}>Record share</button><button type="button" disabled={busy || !share || settlementNote.length < 5} onClick={e => updateSettlement(e as unknown as FormEvent, 'settled')} className={secondary}>Mark externally settled</button></div></form>}</Panel></div>}
-      {tab === 'audit' && <Panel title="Recent audit events">{events.length ? <div className="grid gap-2">{events.map(e => <div key={e.id} className="flex flex-wrap justify-between gap-2 rounded-xl bg-fawn-soft p-3 text-sm"><div><strong>{e.action}</strong><p className="text-xs">{e.actorEmail || 'System'} · {e.targetType}</p></div><time className="text-xs">{new Date(e.createdAt).toLocaleString()}</time></div>)}</div> : <Empty text="No events yet."/>}</Panel>}
-    </main></div>;
+  async function logout() {
+    try {
+      if (session)
+        await api("/v1/auth/logout", { method: "POST", token: session.token });
+    } finally {
+      clearSession();
+    }
+  }
+  const active = tabs.find((item) => item.id === tab) || tabs[0];
+  useEffect(()=>{saveOperationsLocation(admin,{tab,hotelId});},[admin,tab,hotelId]);
+  const description = admin
+    ? t(
+        "إدارة حجوزات واضحة. ضيافة أكثر راحة.",
+        "Thoughtful hospitality starts with clear operations.",
+        "İyi misafirperverlik net operasyonlarla başlar.",
+      )
+    : t(
+        "كل ما تحتاجه لاستقبال ضيوفك اليوم.",
+        "Everything you need to welcome today’s guests.",
+        "Bugünkü misafirleri karşılamak için gerekenler.",
+      );
+  useEffect(() => {
+    if (!session)
+      window.location.replace(loginHref(`/${admin ? "admin" : "staff"}/${language}/`));
+  }, [session, admin, language]);
+  if (!session)
+    return (
+      <div className="portal-root mx-auto max-w-xl p-8">
+        <Loading />
+      </div>
+    );
+  if (!verified)
+    return (
+      <div className="portal-root mx-auto max-w-xl p-8">
+        <Loading />
+      </div>
+    );
+  const props = {
+    token: session.token,
+    role,
+    hotelId,
+    hotels: hotels.data?.hotels || [],
+    refreshHotels: hotels.refresh,
+  };
+  return (
+    <div className="portal-root">
+      <header className="sticky top-0 z-30 border-b border-coffee/10 bg-paper/95 backdrop-blur">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Brand href="/" />
+            <span className="hidden rounded-full bg-fawn-soft px-3 py-2 text-xs font-bold sm:inline">
+              {admin
+                ? t("الإدارة", "Administration", "Yönetim")
+                : t("عمليات الفندق", "Hotel operations", "Otel işlemleri")}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Languages />
+            <button
+              type="button"
+              className="grid h-11 w-11 place-items-center rounded-xl border border-coffee/10 lg:hidden"
+              aria-label={t("قائمة البوابة", "Portal menu", "Portal menüsü")}
+              aria-expanded={menu}
+              aria-controls="operations-navigation"
+              onClick={() => setMenu(!menu)}
+            >
+              {menu ? <X /> : <Menu />}
+            </button>
+          </div>
+        </div>
+      </header>
+      <div className="mx-auto grid max-w-[100rem] items-start lg:grid-cols-[16rem_1fr]">
+        <aside
+          id="operations-navigation"
+          className={`${menu ? "block" : "hidden"} border-b border-coffee/10 bg-paper p-4 lg:sticky lg:top-[6rem] lg:block lg:min-h-[calc(100vh-6rem)] lg:border-b-0 lg:border-e lg:p-5`}
+        >
+          <p
+            className="mb-5 break-all text-xs leading-6 text-coffee/50"
+            dir="ltr"
+          >
+            {session.user.email}
+          </p>
+          <nav
+            className="grid grid-cols-2 gap-1 lg:grid-cols-1"
+            aria-label={t(
+              "أقسام البوابة",
+              "Portal sections",
+              "Portal bölümleri",
+            )}
+          >
+            {tabs.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                aria-current={tab === item.id ? "page" : undefined}
+                onClick={() => {
+                  setTab(item.id);
+                  saveOperationsLocation(admin,{tab:item.id});
+                  setMenu(false);
+                  action.setError("");
+                  window.scrollTo({ top: 0 });
+                }}
+                className={`flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-start text-sm font-bold ${tab === item.id ? "bg-teal text-white" : "text-coffee/65 hover:bg-fawn-soft"}`}
+              >
+                <item.icon size={18} className="shrink-0" />
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="mt-6 grid gap-2 border-t border-coffee/10 pt-5">
+            <a href="/" className="portal-link">
+              {t("الموقع العام", "Public website", "Web sitesi")}
+            </a>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                void logout().catch(() => {});
+              }}
+            >
+              <LogOut size={16} />
+              {t("تسجيل الخروج", "Sign out", "Çıkış")}
+            </Button>
+          </div>
+        </aside>
+        <main className="min-w-0 px-4 py-7 sm:px-6 lg:px-8">
+          <PageTitle
+            eyebrow={
+              admin
+                ? t(
+                    "إدارة الضيافة",
+                    "Hospitality workspace",
+                    "Misafirperverlik çalışma alanı",
+                  )
+                : t("فريق الضيافة", "Hospitality team", "Otel ekibi")
+            }
+            title={active.title}
+            body={description}
+          />
+          <Alert>{action.error || hotels.error}</Alert>
+          {[
+            "overview",
+            "catalog",
+            "inventory",
+            "bookings",
+            "staff",
+            "finance",
+          ].includes(tab) && (
+            <div className="mb-6 rounded-2xl border border-coffee/10 bg-fawn-soft/40 p-4">
+              <Field label={t("الفندق الحالي", "Current hotel", "Seçili otel")}>
+                <select
+                  className={field}
+                  disabled={hotels.loading}
+                  value={hotelId}
+                  onChange={(e) => {setHotelId(e.target.value);saveOperationsLocation(admin,{hotelId:e.target.value});}}
+                >
+                  <option value="">
+                    {admin
+                      ? t(
+                          "كل الفنادق / اختر للإدارة",
+                          "All hotels / choose to manage",
+                          "Tüm oteller / yönetmek için seçin",
+                        )
+                      : t("اختر الفندق", "Select a hotel", "Otel seçin")}
+                  </option>
+                  {props.hotels.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {name(h)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+          {tab === "overview" && <Overview key={hotelId} {...props} />}
+          {tab === "catalog" && admin && <Catalog {...props} />}
+          {tab === "inventory" && <Inventory key={hotelId} {...props} />}
+          {tab === "bookings" && admin && <Bookings key={hotelId} {...props} />}
+          {tab === "support" && admin && <SupportInbox {...props} />}
+          {(tab === "staff" || tab === "customers") && admin && (
+            <People key={tab} {...props} kind={tab} />
+          )}
+          {tab === "finance" && admin && <Finance key={hotelId} {...props} />}
+          {(tab === "notifications" || tab === "audit") && admin && (
+            <Logs key={tab} {...props} kind={tab} />
+          )}
+          {tab === "security" && (
+            <Security role={role} token={session.token} onChanged={clearSession} />
+          )}
+          <footer className="mt-10 border-t border-coffee/10 py-5 text-xs leading-7 text-coffee/45">
+            {t(
+              "رحلة الراحة · مساحة العمل",
+              "Rihlat Al Raha · Workspace",
+              "Rihlat Al Raha · Çalışma alanı",
+            )}{" "}
+            ·{" "}
+            {t(
+              "توقيت العمليات: السعودية",
+              "Operations timezone: Saudi Arabia",
+              "İşlem saati: Suudi Arabistan",
+            )}
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
 }

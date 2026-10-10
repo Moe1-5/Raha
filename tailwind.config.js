@@ -25,8 +25,8 @@ export default {
         }
       },
       fontFamily: {
-        sans: ["Inter", "Tajawal", "Arial", "sans-serif"],
-        display: ["Tajawal", "Arial", "sans-serif"]
+        sans: ["Inter", "Cairo", "Arial", "sans-serif"],
+        display: ["Cairo", "Inter", "Arial", "sans-serif"]
       },
       boxShadow: {
         card: "0 24px 70px rgba(61, 43, 31, 0.14)",

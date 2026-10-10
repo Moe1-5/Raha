@@ -1,24 +1,27 @@
-FROM node:22-alpine AS build
+FROM oven/bun:1.2.21 AS bun-bin
+FROM node:22-bookworm-slim AS build
 
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.19.0 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 COPY tsconfig.json ./
 COPY src ./src
-RUN pnpm build
+RUN bun run build
 
-FROM node:22-alpine AS runtime
+FROM node:22-bookworm-slim AS runtime
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.19.0 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --prod --frozen-lockfile && pnpm store prune
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile && mkdir -p /app/uploads && chown node:node /app/uploads
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 
+# Production operators must explicitly configure IMAGE_UPLOAD_DIR=/app/uploads
+# and mount persistent storage here. The review Compose file is not production.
 USER node
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

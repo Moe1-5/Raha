@@ -21,13 +21,19 @@
     "recover-admin:built": "node dist/cli/recover-admin.js",
     "seed:review": "tsx src/cli/seed-review.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test src/config.test.ts src/dates.test.ts src/security.test.ts src/operations.test.ts",
+    "test": "tsx --test src/config.test.ts src/dates.test.ts src/security.test.ts src/operations.test.ts src/routes.test.ts src/hotel-content.test.ts src/local-email.test.ts",
+    "test:remaining": "tsx --test --test-concurrency=1 src/customer-security.integration.test.ts src/hotel-content.integration.test.ts src/cancellations.integration.test.ts src/refunds.integration.test.ts src/payouts.integration.test.ts",
+    "test:shared-login": "tsx --test src/shared-login.integration.test.ts",
+    "test:admin-city": "tsx --test src/admin-cities.integration.test.ts",
+    "test:images": "tsx --test src/hotel-images.integration.test.ts",
+    "test:admin-review": "tsx --test --test-concurrency=1 src/admin-review.integration.test.ts src/shared-login.integration.test.ts src/completion.integration.test.ts src/migrations.integration.test.ts",
     "test:integration": "tsx --test --test-concurrency=1 src/integration.test.ts src/checkout.integration.test.ts src/rate-limit.integration.test.ts src/recovery.integration.test.ts src/credentials.integration.test.ts src/migrations.integration.test.ts src/completion.integration.test.ts"
   },
   "dependencies": {
     "fastify": "5.12.5",
     "nodemailer": "10.0.13",
     "pg": "8.23.0",
+    "sharp": "0.35.5",
     "zod": "4.6.5"
   },
   "devDependencies": {

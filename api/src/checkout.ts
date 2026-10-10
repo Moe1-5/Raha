@@ -142,10 +142,10 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
     const bookingId = bookingIdResult.rows[0]!.id;
     const accessToken = derivedToken('booking', bookingId);
     await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,
-      room_count,guest_count,total_halalas,status,access_token_hash,customer_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13)`, [bookingId, hold.id, hold.room_type_id,
+      room_count,guest_count,total_halalas,status,access_token_hash,customer_id,funding_payment_attempt_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13,$14)`, [bookingId, hold.id, hold.room_type_id,
       checkout.guest_name, checkout.guest_email, checkout.guest_phone, hold.check_in, hold.check_out, hold.room_count,
-      hold.guest_count, hold.total_halalas, tokenHash(accessToken), checkout.customer_id]);
+      hold.guest_count, hold.total_halalas, tokenHash(accessToken), checkout.customer_id, attempt.rows[0]!.id]);
     await client.query('INSERT INTO booking_nights (booking_id,stay_date,price_halalas) SELECT $1,stay_date,price_halalas FROM hold_nights WHERE hold_id=$2', [bookingId, hold.id]);
     await client.query("UPDATE booking_holds SET status='converted' WHERE id=$1", [hold.id]);
     await client.query("UPDATE checkout_sessions SET status='confirmed',booking_id=$2 WHERE id=$1", [checkoutId, bookingId]);
@@ -193,10 +193,10 @@ export async function mockCheckoutPayment(checkoutId: string, token: string | un
     if (row.status !== 'pending' || h.status !== 'active' || !unexpired) throw new ApiError(409, 'Checkout expired');
     const bookingId = (await client.query<{ id: string }>('SELECT gen_random_uuid() AS id')).rows[0]!.id;
     const accessToken = derivedToken('booking', bookingId);
-    await client.query(`INSERT INTO payment_attempts (hold_id,checkout_id,provider,provider_reference,amount_halalas,status,idempotency_key)
-      VALUES ($1,$2,'mock',$3,$4,'paid',$5)`, [h.id, checkoutId, `demo-${checkoutId}`, h.total_halalas, `demo:${checkoutId}`]);
-    await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,room_count,guest_count,total_halalas,status,access_token_hash,customer_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13)`, [bookingId, h.id, h.room_type_id, row.guest_name, row.guest_email, row.guest_phone, h.check_in, h.check_out, h.room_count, h.guest_count, h.total_halalas, tokenHash(accessToken), row.customer_id]);
+    const payment = await client.query<{ id: string }>(`INSERT INTO payment_attempts (hold_id,checkout_id,provider,provider_reference,amount_halalas,status,idempotency_key)
+      VALUES ($1,$2,'mock',$3,$4,'paid',$5) RETURNING id`, [h.id, checkoutId, `demo-${checkoutId}`, h.total_halalas, `demo:${checkoutId}`]);
+    await client.query(`INSERT INTO bookings (id,hold_id,room_type_id,guest_name,guest_email,guest_phone,check_in,check_out,room_count,guest_count,total_halalas,status,access_token_hash,customer_id,funding_payment_attempt_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'confirmed',$12,$13,$14)`, [bookingId, h.id, h.room_type_id, row.guest_name, row.guest_email, row.guest_phone, h.check_in, h.check_out, h.room_count, h.guest_count, h.total_halalas, tokenHash(accessToken), row.customer_id, payment.rows[0]!.id]);
     await client.query('INSERT INTO booking_nights (booking_id,stay_date,price_halalas) SELECT $1,stay_date,price_halalas FROM hold_nights WHERE hold_id=$2', [bookingId, h.id]);
     await client.query("UPDATE booking_holds SET status='converted' WHERE id=$1", [h.id]);
     await client.query("UPDATE checkout_sessions SET status='confirmed',booking_id=$2 WHERE id=$1", [checkoutId, bookingId]);
