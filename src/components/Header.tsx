@@ -3,6 +3,7 @@ import { useState } from "react";
 import { languages, type Language } from "../i18n";
 import { Brand } from "./Brand";
 import { AccountLink } from "./AccountLink";
+import { useSiteMedia } from '../portal/shared/site-media';
 
 const reservationsEnabled =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_RESERVATIONS === "true";
@@ -23,9 +24,12 @@ interface HeaderProps {
 
 export function Header({ language, onLanguageChange, copy }: HeaderProps) {
   const [open, setOpen] = useState(false);
+  const sections=useSiteMedia().optionalSections(language);
   const navItems = [
     ["/", copy.navHome],
     [reservationsEnabled ? "/book" : "#hotels", copy.navHotels],
+    ...(sections.travel?[['#travel-services',language==='ar'?'الطيران والحافلات':language==='en'?'Flights & buses':'Uçuş & otobüs']]:[]),
+    ...(sections.offers?[['#offers',copy.navOffers]]:[]),
     ...(reservationsEnabled
       ? [
           [

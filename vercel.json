@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "buildCommand": "pnpm build",
+  "buildCommand": "pnpm build:release",
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/hotels/:slug", "destination": "/" },
@@ -9,7 +9,11 @@
     { "source": "/account", "destination": "/" },
     { "source": "/login", "destination": "/" },
     { "source": "/register", "destination": "/" },
+    { "source": "/forgot-password", "destination": "/" },
+    { "source": "/reset-password", "destination": "/" },
     { "source": "/admin", "destination": "/" },
-    { "source": "/staff", "destination": "/" }
+    { "source": "/admin/:language/", "destination": "/" },
+    { "source": "/staff", "destination": "/" },
+    { "source": "/staff/:language/", "destination": "/" }
   ]
 }

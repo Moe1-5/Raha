@@ -2,20 +2,25 @@ import { useState, type FormEvent } from 'react';
 import { api, query, sar, type Pagination } from '../api';
 import { useLocale } from '../shared/Locale';
 import { useAction, useResource } from '../shared/hooks';
-import { Confirmation, GrowingTextarea, PasswordInput } from '../shared/inputs';
+import { PasswordConfirmation, UpdateControls, GrowingTextarea } from '../shared/inputs';
 import { Alert, Button, Empty, Field, Loading, Pager, Panel, Refresh, Status, field } from '../shared/ui';
 import type { OperationsProps } from './types';
 
 type Entry = {id:string;hotelId:string;hotelName:string;hotelNameAr:string;bookingId:string;hotelShareHalalas:number;netHalalas:number;fundingKnown:boolean;payoutReserved:boolean;cancellationPending:boolean;bookingStatus:string;cancellationReviewed:boolean;refundReservedHalalas:number;provider:string};
 type Batch = {id:string;hotelId:string;hotelNameAr:string;hotelNameEn:string;amountHalalas:number;note:string;status:string;executionMode:string|null;reference:string|null;reconciliationNote:string|null;itemCount:number;mockOnly:boolean};
 
-function PayoutAction({token,batch,entries,simulation,refresh}:{token:string;batch?:Batch;entries?:Entry[];simulation:boolean;refresh:()=>void}) {
+export function PayoutAction({token,batch,entries,simulation,refresh,onDiscard}:{token:string;batch?:Batch;entries?:Entry[];simulation:boolean;refresh:()=>void;onDiscard?:()=>void}) {
   const {t,language}=useLocale(),action=useAction();
-  const [password,setPassword]=useState(''),[note,setNote]=useState(''),[reference,setReference]=useState('');
+  const [note,setNote]=useState(''),[reference,setReference]=useState('');
   const [operation,setOperation]=useState(''),[outcome,setOutcome]=useState(''),[confirm,setConfirm]=useState(false),[key,setKey]=useState(()=>crypto.randomUUID());
   const total=entries?.reduce((sum,entry)=>sum+entry.hotelShareHalalas,0)??batch?.amountHalalas??0;
   const canSimulate=simulation&&!!batch?.mockOnly;
-  async function perform() {
+  function discard() {
+    setNote('');setReference('');setOperation('');setOutcome('');setKey(crypto.randomUUID());setConfirm(false);
+    action.setError('');action.setNotice('');
+    onDiscard?.();
+  }
+  async function perform(password: string) {
     await action.run(async()=>{
       try {
         const credentials={adminPassword:password};
@@ -23,20 +28,21 @@ function PayoutAction({token,batch,entries,simulation,refresh}:{token:string;bat
         else if(batch) await api(`/v1/admin/payouts/${batch.id}/action`,{method:'POST',token,body:{...credentials,action:batch.status==='uncertain'?'reconcile':operation,
           ...(batch.status==='uncertain'||operation==='execute'?{outcome}:{}),...(batch.status==='uncertain'?{reference,note}:{})}});
         setNote('');setReference('');setOperation('');setOutcome('');setKey(crypto.randomUUID());refresh();
-      } finally {setPassword('');setConfirm(false);}
+      } finally {setConfirm(false);}
     },t('تم تحديث الدفعة. لم يتم تحويل أموال حقيقية.','Batch updated. No real money transferred.'));
   }
   function submit(event:FormEvent){event.preventDefault();setConfirm(true);}
   return <form onSubmit={submit} className="mt-5 grid gap-4">
+    <UpdateControls busy={action.busy || !!action.retryAfter || confirm} disabled={!!batch && !canSimulate && operation !== 'void'} onDiscard={discard} />
     <Alert>{action.error}</Alert><Alert success>{action.notice}</Alert>
+    <fieldset disabled={action.busy || confirm} className="contents">
     <p className="rounded-2xl bg-sand/50 p-4 font-bold">{t('مجموع الحصص المختارة','Selected shares total')}: {sar(total,language)}</p>
     {entries && <Field label={t('دليل مراجعة حصص الفندق والموافقة','Hotel share review evidence and approval')}><GrowingTextarea className={field} required minLength={5} maxLength={2000} value={note} onChange={e=>{setNote(e.target.value);setKey(crypto.randomUUID());}} /></Field>}
     {batch?.status==='draft' && <Field label={t('الإجراء','Action')}><select className={field} required value={operation} onChange={e=>setOperation(e.target.value)}><option value="" disabled>{t('اختر الإجراء','Choose action')}</option><option value="execute" disabled={!canSimulate}>{t('محاكاة تحويل محلي فقط','Simulate local transfer only')}</option><option value="void">{t('إلغاء المسودة وتحرير الحصص','Void draft and release shares')}</option></select></Field>}
     {batch && (operation==='execute'||batch.status==='uncertain') && <Field label={t('نتيجة المحاكاة بعد المراجعة','Simulation outcome after review')} hint={t('لا تخمن النتيجة. الحالة غير المؤكدة تحجز الحصص وتمنع التحويل مرة أخرى.','Do not guess. Uncertain results reserve the shares and prevent another transfer.')}><select className={field} required value={outcome} onChange={e=>setOutcome(e.target.value)}><option value="" disabled>{t('اختر نتيجة','Choose outcome')}</option><option value="succeeded">{t('نجاح تجريبي','Simulated success')}</option><option value="failed">{t('فشل تجريبي مؤكد','Confirmed simulated failure')}</option>{batch.status==='draft' && <option value="uncertain">{t('نتيجة غير مؤكدة','Uncertain result')}</option>}</select></Field>}
     {batch?.status==='uncertain' && <><Field label={t('أعد إدخال مرجع المحاكاة','Re-enter simulation reference')}><input className={field} required dir="ltr" maxLength={100} value={reference} onChange={e=>setReference(e.target.value)} /></Field><Field label={t('دليل مراجعة النتيجة','Outcome review evidence')}><GrowingTextarea className={field} required minLength={5} maxLength={2000} value={note} onChange={e=>setNote(e.target.value)} /></Field></>}
-    <Field label={t('كلمة مرور المدير الحالية','Current admin password')}><PasswordInput className={field} required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} /></Field>
-    <Button type="submit" busy={action.busy||!!action.retryAfter} disabled={!!batch&&!canSimulate&&operation!=='void'}>{entries?t('إعداد مسودة دفعة','Prepare payout draft'):t('مراجعة وتأكيد','Review and confirm')}</Button>
-    {confirm && <Confirmation title={t('تأكيد العملية المالية؟','Confirm financial operation?')} confirmLabel={t('تأكيد','Confirm')} busy={action.busy} onCancel={()=>setConfirm(false)} onConfirm={()=>void perform()}>{sar(total,language)} · {t('المسودة تحجز الحصص فقط. التنفيذ والمراجعة محاكاة محلية، وليسا تحويلاً بنكيًا. لا يوجد اتصال بمزود دفع.','Drafts reserve shares only. Execution and reconciliation are local simulations, not bank transfers. No payment provider is contacted.')}</Confirmation>}
+    </fieldset>
+    {confirm && <PasswordConfirmation title={t('تأكيد العملية المالية؟','Confirm financial operation?')} busy={action.busy} onCancel={discard} onConfirm={password=>void perform(password)}>{sar(total,language)} · {t('المسودة تحجز الحصص فقط. التنفيذ والمراجعة محاكاة محلية، وليسا تحويلاً بنكيًا. لا يوجد اتصال بمزود دفع.','Drafts reserve shares only. Execution and reconciliation are local simulations, not bank transfers. No payment provider is contacted.')}</PasswordConfirmation>}
   </form>;
 }
 function BatchDetails({token,id}:{token:string;id:string}) {
@@ -60,6 +66,6 @@ export function Payouts({token,hotelId}:Pick<OperationsProps,'token'|'hotelId'>)
       {(mode==='history'?!resource.data?.payouts?.length:!resource.data?.settlements?.length)&&<Empty title={t('لا توجد سجلات','No records')}/>}
     </div>}
     <Pager offset={offset} next={resource.data?.pagination.nextOffset} busy={resource.loading} onChange={setOffset}/>
-    {mode==='prepare'&&selected.length>0&&<PayoutAction key={selected.map(entry=>entry.id).sort().join(',')} token={token} entries={selected} simulation={false} refresh={()=>{refresh();setMode('history');setOffset(0);}}/>}
+    {mode==='prepare'&&selected.length>0&&<PayoutAction key={selected.map(entry=>entry.id).sort().join(',')} token={token} entries={selected} simulation={false} onDiscard={()=>setSelected([])} refresh={()=>{refresh();setMode('history');setOffset(0);}}/>}
   </Panel>;
 }

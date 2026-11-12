@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { pool, transaction, type Queryable } from './db.js';
+import { bookingEmailColumns, bookingEmailEligible, queueHotelBookingEmails } from './hotel-booking-emails.js';
+import type { BookingEmailDetails } from './booking-email-content.js';
 
 type EmailBody = { subject: string; text: string };
 export type DeliveryEmail = EmailBody & { id: string; recipient: string };
@@ -46,29 +48,30 @@ function decrypt(value: string): EmailBody {
   return JSON.parse(Buffer.concat([cipher.update(ciphertext), cipher.final()]).toString('utf8')) as EmailBody;
 }
 
-export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date; bookingId?: string; supportThreadId?: string }): Promise<void> {
-  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at,booking_id,support_thread_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (deduplication_key) DO NOTHING`,
-    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text }), input.expiresAt ?? null, input.bookingId ?? null, input.supportThreadId ?? null]);
+export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date; availableAt?: Date; bookingId?: string; supportThreadId?: string; hotelId?: string; recipientId?: string }): Promise<void> {
+  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at,booking_id,support_thread_id,available_at,notify_hotel_id,notify_recipient_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),$9,$10) ON CONFLICT (deduplication_key) DO NOTHING`,
+    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text }), input.expiresAt ?? null, input.bookingId ?? null, input.supportThreadId ?? null, input.availableAt ?? null, input.hotelId ?? null, input.recipientId ?? null]);
 }
 
 export async function queueBookingNotice(client: Queryable, bookingId: string, kind: 'booking_confirmation' | 'support_reply', eventId = bookingId): Promise<void> {
   if (!process.env.EMAIL_OUTBOX_KEY) return;
-  const result = await client.query<{ guest_email: string; guest_name: string; check_in: string; check_out: string; room_count: number; total_halalas: number; hotel_name: string }>(
-    `SELECT b.guest_email,b.guest_name,b.check_in::text,b.check_out::text,b.room_count,b.total_halalas,h.name_en AS hotel_name
+  const result = await client.query<BookingEmailDetails>(
+    `SELECT ${bookingEmailColumns}
       FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id WHERE b.id=$1`, [bookingId]);
   const booking = result.rows[0]!;
   const support = kind === 'support_reply'
     ? await client.query<{ thread_id: string }>('SELECT thread_id FROM support_messages WHERE id=$1', [eventId])
     : null;
   const text = kind === 'booking_confirmation'
-    ? `الحجز مؤكد / Booking confirmed / Rezervasyon onaylandı\n\n${booking.guest_name}\n${booking.hotel_name}\n${booking.check_in} → ${booking.check_out}\nRooms / الغرف / Odalar: ${booking.room_count}\nSAR ${(booking.total_halalas / 100).toFixed(2)}\n\n`
+    ? `الحجز مؤكد / Booking confirmed / Rezervasyon onaylandı\n\n${booking.guest_name}\n${booking.hotel_name_ar} / ${booking.hotel_name_en} / ${booking.hotel_name_tr}\n${booking.room_name_ar} / ${booking.room_name_en} / ${booking.room_name_tr}\n${booking.check_in} → ${booking.check_out} (Asia/Riyadh)\nRooms / الغرف / Odalar: ${booking.room_count}\nGuests / الضيوف / Misafir: ${booking.guest_count}\nEmail / البريد / E-posta: ${booking.guest_email}\nPhone / الهاتف / Telefon: ${booking.guest_phone}\nPaid / مدفوع / Ödendi: SAR ${(booking.total_halalas / 100).toFixed(2)}\n\n`
     : 'لديك رد جديد من الدعم / Raha support has replied / Destek ekibinden yeni yanıt var.\n\n';
   await queueEmail(client, {
     kind, key: `${kind}:${eventId}`, recipient: booking.guest_email, bookingId, supportThreadId: support?.rows[0]?.thread_id,
     subject: kind === 'booking_confirmation' ? 'Raha — Booking confirmed / تأكيد الحجز' : 'Raha — Support update / تحديث الدعم',
-    text: `${text}Booking reference / مرجع الحجز / Rezervasyon numarası: ${bookingId}\n\nللدخول من جهاز آخر، استعد الحجز باستخدام هذا المرجع والبريد المسجل.\nTo access your booking from another device, use this reference and your booking email to request a recovery code.\nBaşka bir cihazdan erişmek için bu numara ve e-posta adresinizle bir kurtarma kodu isteyin.\n\nبعد الدفع، تواصل مع الدعم بخصوص أي تغيير أو إلغاء.\nAfter payment, contact Raha support regarding changes or cancellation.\nÖdeme sonrası değişiklik veya iptal için Raha destek ekibiyle iletişime geçin.`
+    text: `${text}Booking reference / مرجع الحجز / Rezervasyon numarası: ${bookingId}\n${kind === 'booking_confirmation' ? `Booking date / تاريخ الحجز / Rezervasyon tarihi: ${booking.created_at.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' })}\n\n` : '\n'}للدخول من جهاز آخر، استعد الحجز باستخدام هذا المرجع والبريد المسجل.\nTo access your booking from another device, use this reference and your booking email to request a recovery code.\nBaşka bir cihazdan erişmek için bu numara ve e-posta adresinizle bir kurtarma kodu isteyin.\n\nبعد الدفع، تواصل مع الدعم بخصوص أي تغيير أو إلغاء.\nAfter payment, contact Raha support regarding changes or cancellation.\nÖdeme sonrası değişiklik veya iptal için Raha destek ekibiyle iletişime geçin.${kind === 'booking_confirmation' ? `\n\nCustomer service / خدمة العملاء / Müşteri hizmetleri: ${process.env.EMAIL_FROM || 'Raha support'}\nSaudi Ministry of Tourism / وزارة السياحة / Turizm Bakanlığı: 930` : ''}`
   });
+  if (kind === 'booking_confirmation') await queueHotelBookingEmails(client, bookingId);
 }
 
 export async function sendSmtpEmail(email: DeliveryEmail): Promise<void> {
@@ -119,6 +122,11 @@ export async function deliverPendingEmails(sender: EmailSender = sendSmtpEmail, 
     });
     if (!email) break;
     try {
+      if (!await bookingEmailEligible(pool, email.id)) {
+        await pool.query(`UPDATE email_outbox SET state='failed',encrypted_payload=NULL,lease_token=NULL,last_error_code='SUPPRESSED'
+          WHERE id=$1 AND lease_token=$2`, [email.id, lease]);
+        continue;
+      }
       await sender({ ...decrypt(email.encrypted_payload), id: email.id, recipient: email.recipient });
       await pool.query(`UPDATE email_outbox SET state='sent',sent_at=now(),encrypted_payload=NULL,lease_token=NULL,last_error_code=NULL
         WHERE id=$1 AND lease_token=$2`, [email.id, lease]);

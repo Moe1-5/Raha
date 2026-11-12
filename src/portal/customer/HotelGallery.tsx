@@ -29,7 +29,7 @@ export function HotelGallery({ content, token }: { content?: HotelContent; token
   }, [photos, selected, gallery.autoplay, token]);
   if (!current)
     return (
-      <div className="mb-8 grid min-h-52 place-items-center rounded-4xl bg-fawn-soft p-8 text-center text-olive">
+      <div className="mb-8 grid min-h-52 place-items-center rounded-4xl p-8 text-center text-olive">
         <div>
           <BedDouble size={48} className="mx-auto mb-3" />
           <p>
@@ -58,8 +58,15 @@ export function HotelGallery({ content, token }: { content?: HotelContent; token
       }}
       className="mb-8 grid min-w-0 gap-3"
     >
+      {photos.length>1&&<div data-gallery-toolbar className="flex flex-wrap items-center justify-center gap-3 text-sm text-olive">
+        <span dir="ltr">{selected+1} / {photos.length}</span>
+        {!gallery.reducedMotion&&<button type="button" aria-pressed={gallery.paused} onClick={()=>gallery.setPaused(!gallery.paused)} className="flex min-h-11 items-center gap-2 rounded-full bg-teal px-5 font-bold text-white shadow-sm hover:bg-teal/90">
+          {gallery.paused?<Play size={18}/>:<Pause size={18}/>}
+          {gallery.paused?t('تشغيل العرض التلقائي','Play slideshow','Slayt gösterisini oynat'):t('إيقاف العرض التلقائي','Pause slideshow','Slayt gösterisini duraklat')}
+        </button>}
+      </div>}
       <figure
-        className="relative overflow-hidden rounded-4xl border border-coffee/10 bg-fawn-soft"
+        className="mx-auto grid w-fit max-w-full gap-2"
         onTouchStart={(event) => {
           const touch = event.touches[0];
           touchStart.current = { x: touch.clientX, y: touch.clientY };
@@ -76,25 +83,19 @@ export function HotelGallery({ content, token }: { content?: HotelContent; token
             gallery.step(end.clientX < start.x ? 1 : -1);
         }}
       >
+        <div data-gallery-image-frame className="relative mx-auto w-fit max-w-full overflow-hidden rounded-2xl">
         <HotelImage token={token}
           src={current.src}
           referrerPolicy="no-referrer"
           alt={t(...current.label)}
-          className="h-[18rem] w-full object-contain sm:h-[30rem]"
+          className="block h-auto max-h-[18rem] w-auto max-w-full object-contain sm:max-h-[30rem]"
           width="1200"
           height="800"
         />
-        <figcaption
-          aria-live={gallery.autoplay ? "off" : "polite"}
-          aria-atomic="true"
-          className="bg-paper px-5 py-3 text-sm"
-        >
-          {t(...current.label)}
-        </figcaption>
         {photos.length > 1 && (
           <div
             dir="ltr"
-            className="absolute inset-x-3 top-1/2 flex justify-between"
+            className="pointer-events-none absolute inset-x-2 top-1/2 flex -translate-y-1/2 justify-between"
           >
             <button
               type="button"
@@ -103,7 +104,7 @@ export function HotelGallery({ content, token }: { content?: HotelContent; token
                 "Previous photo",
                 "Önceki fotoğraf",
               )}
-              className="grid h-12 w-12 place-items-center rounded-full bg-paper shadow"
+              className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full bg-paper/95 text-coffee shadow ring-1 ring-coffee/10"
               onClick={() => gallery.step(-1)}
             >
               <ChevronLeft size={22} />
@@ -111,41 +112,18 @@ export function HotelGallery({ content, token }: { content?: HotelContent; token
             <button
               type="button"
               aria-label={t("الصورة التالية", "Next photo", "Sonraki fotoğraf")}
-              className="grid h-12 w-12 place-items-center rounded-full bg-paper shadow"
+              className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full bg-paper/95 text-coffee shadow ring-1 ring-coffee/10"
               onClick={() => gallery.step(1)}
             >
               <ChevronRight size={22} />
             </button>
           </div>
         )}
+        </div>
+        <figcaption aria-live={gallery.autoplay?'off':'polite'} aria-atomic="true" className="px-2 py-1 text-center text-sm">{t(...current.label)}</figcaption>
       </figure>
       {photos.length > 1 && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-olive">
-            <span dir="ltr">
-              {selected + 1} / {photos.length}
-            </span>
-            {!gallery.reducedMotion && (
-              <button
-                type="button"
-                onClick={() => gallery.setPaused(!gallery.paused)}
-                className="flex min-h-11 items-center gap-2 rounded-full border border-coffee/10 bg-paper px-4 font-bold hover:bg-fawn-soft"
-              >
-                {gallery.paused ? <Play size={15} /> : <Pause size={15} />}
-                {gallery.paused
-                  ? t(
-                      "تشغيل العرض التلقائي",
-                      "Play slideshow",
-                      "Slayt gösterisini oynat",
-                    )
-                  : t(
-                      "إيقاف العرض التلقائي",
-                      "Pause slideshow",
-                      "Slayt gösterisini duraklat",
-                    )}
-              </button>
-            )}
-          </div>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {photos.map((photo, index) => (
               <button

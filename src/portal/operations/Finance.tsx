@@ -17,7 +17,7 @@ import {
 import type { OperationsProps } from "./types";
 import { Refunds } from './Refunds';
 import { Payouts } from './Payouts';
-import { Confirmation, GrowingTextarea, PasswordInput } from '../shared/inputs';
+import { PasswordConfirmation, UpdateControls, GrowingTextarea } from '../shared/inputs';
 import { operationsLocation, saveOperationsLocation, type FinanceTab } from '../shared/operations-location';
 type Exception = {
   id: string;
@@ -99,7 +99,7 @@ function Resolution({
     </form>
   );
 }
-function SettlementEditor({
+export function SettlementEditor({
   item,
   token,
   refresh,
@@ -118,13 +118,18 @@ function SettlementEditor({
     [note, setNote] = useState(""),
     [status, setStatus] = useState("recorded"),
     [ack, setAck] = useState(false);
-  const [password,setPassword]=useState(''),[reference,setReference]=useState(''),[reconcile,setReconcile]=useState(false),[confirm,setConfirm]=useState(false);
+  const [reference,setReference]=useState(''),[reconcile,setReconcile]=useState(false),[confirm,setConfirm]=useState(false);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!ack) return;
     setConfirm(true);
   }
-  async function perform() {
+  function discard() {
+    setShare(item.hotelShareHalalas === null ? '' : String(item.hotelShareHalalas / 100)); setStatus('recorded');
+    setNote('');setReference('');setAck(false);setReconcile(false);setConfirm(false);
+    action.setError('');action.setNotice('');
+  }
+  async function perform(password: string) {
     await action.run(async () => {
       try {
       await api(`/v1/admin/settlements/${item.id}`, {
@@ -141,11 +146,13 @@ function SettlementEditor({
       });
       refresh();
       setNote('');setReference('');setAck(false);setReconcile(false);
-      } finally {setPassword('');setConfirm(false);}
+      } finally {setConfirm(false);}
     });
   }
   return (
     <form onSubmit={save} className="mt-5 grid gap-4">
+      <UpdateControls busy={action.busy || !!action.retryAfter || confirm} disabled={!ack} onDiscard={discard} />
+      <fieldset disabled={action.busy || confirm} className="contents">
       <Alert>{action.error}</Alert>
       <Field
         label={t("حصة الفندق (ريال)", "Hotel share (SAR)", "Otel payı (SAR)")}
@@ -212,11 +219,8 @@ function SettlementEditor({
       </label>
       {status==='settled' && <Field label={t('مرجع التحويل الخارجي (سجل يدوي، ليس تحققًا بنكيًا)','External transfer reference (operator record, not bank verification)')}><input className={field} required minLength={5} maxLength={100} value={reference} onChange={e=>setReference(e.target.value)} /></Field>}
       {item.bookingStatus==='cancelled' && <label className="flex gap-3 text-sm leading-7"><input type="checkbox" checked={reconcile} onChange={e=>setReconcile(e.target.checked)} />{t('راجعت سياسة الإلغاء وحصة الفندق المعتمدة، ووضحت الدليل في الملاحظة.','I reviewed the cancellation policy and approved hotel share, with evidence in the note.')}</label>}
-      <Field label={t('كلمة مرور المدير الحالية','Current admin password')}><PasswordInput className={field} required value={password} autoComplete="current-password" onChange={e=>setPassword(e.target.value)} /></Field>
-      <Button type="submit" busy={action.busy || !!action.retryAfter} disabled={!ack}>
-        {t("حفظ السجل فقط", "Save ledger only", "Yalnız kaydı güncelle")}
-      </Button>
-      {confirm && <Confirmation title={t('تأكيد تحديث السجل المالي؟','Confirm financial ledger update?')} confirmLabel={t('تأكيد','Confirm')} busy={action.busy} onCancel={()=>setConfirm(false)} onConfirm={()=>void perform()}>{t('هذا يسجل الحصة أو تسوية خارجية فقط. لا يحول أموالًا ولا يتحقق من البنك. السجل المسوى غير قابل للتعديل.','This records an allocation or external settlement only. It does not transfer money or verify a bank. Settled entries are immutable.')}</Confirmation>}
+      </fieldset>
+      {confirm && <PasswordConfirmation title={t('تأكيد تحديث السجل المالي؟','Confirm financial ledger update?')} busy={action.busy} onCancel={discard} onConfirm={password=>void perform(password)}>{t('هذا يسجل الحصة أو تسوية خارجية فقط. لا يحول أموالًا ولا يتحقق من البنك. السجل المسوى غير قابل للتعديل.','This records an allocation or external settlement only. It does not transfer money or verify a bank. Settled entries are immutable.')}</PasswordConfirmation>}
     </form>
   );
 }
@@ -274,7 +278,7 @@ export function Finance({ token, hotelId }: OperationsProps) {
           {t("سجل التسويات", "Settlement ledger", "Ödeme kayıtları")}
         </Button>
       </div>
-      {mode === 'payouts' ? <Payouts key={hotelId} token={token} hotelId={hotelId} /> : mode === 'refunds' ? <Refunds token={token} hotelId={hotelId} /> : <><Field label={t("فلتر الحالة", "Status filter", "Durum filtresi")}>
+      {mode === 'payouts' ? <Payouts key={hotelId} token={token} hotelId={hotelId} /> : mode === 'refunds' ? <Refunds key={hotelId} token={token} hotelId={hotelId} /> : <><Field label={t("فلتر الحالة", "Status filter", "Durum filtresi")}>
         <select
           className={field + " mb-6"}
           value={status}

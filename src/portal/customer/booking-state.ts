@@ -6,6 +6,7 @@ export type StaySearch = {
   checkOut: string;
   rooms: number;
   guests: number;
+  discountCode?:string;
 };
 export type PaymentResult = {
   status: string;
@@ -21,6 +22,7 @@ export function stayFingerprint(search: StaySearch): string {
     search.checkOut,
     search.rooms,
     search.guests,
+    search.discountCode?.trim().toUpperCase()||'',
   ]);
 }
 export function validStay(

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { demoPasswordLoginEnabled } from './demo-environment.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -25,6 +26,9 @@ export function moyasarKeysMatchMode(env: NodeJS.ProcessEnv = process.env): bool
 }
 
 export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.DEV_DEMO_PASSWORD_LOGIN === 'true' && !demoPasswordLoginEnabled(env)) {
+    throw new Error('Password-only demo login requires an isolated mock demo and an unexpired private access gate');
+  }
   const configuredPort = Number(env.PORT ?? 4100);
   if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65535) throw new Error('PORT must be an integer from 1 to 65535');
   for (const origin of (env.ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)) {
@@ -37,6 +41,10 @@ export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.en
     throw new Error('Moyasar requires matching test/live secret and publishable keys plus a webhook secret');
   }
   if (env.NODE_ENV !== 'production') return;
+  if ((env.TRUSTED_PROXY_ADDRESSES || '').split(',').some(value => ['*', 'true', '0.0.0.0/0', '::/0'].includes(value.trim()))) {
+    throw new Error('Production must not trust arbitrary reverse proxies');
+  }
+  if (env.DEV_DEMO_SEEDING === 'true') throw new Error('Demo seeding must be disabled in production');
   if (env.DEV_FINANCE_SIMULATION === 'true') throw new Error('Finance simulation must be disabled in production');
   if (env.DEV_LOCAL_MAILPIT === 'true') throw new Error('Local review email inbox must be disabled in production');
   if (!env.BOOKING_ACCESS_SECRET || env.BOOKING_ACCESS_SECRET.length < 32) throw new Error('Production requires a private BOOKING_ACCESS_SECRET of at least 32 characters');

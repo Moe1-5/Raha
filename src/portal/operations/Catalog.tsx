@@ -16,6 +16,8 @@ import {
 import type { OperationsProps, RoomsResponse } from "./types";
 import { HotelContentEditor } from './HotelContentEditor';
 import { Cities, CitySelect } from './Cities';
+import { RoomPhotosEditor } from './RoomPhotosEditor';
+import { HotelMarketingMedia } from './SiteMedia';
 const blankHotel = {
   slug: "",
   nameAr: "",
@@ -300,6 +302,7 @@ export function Catalog(props: OperationsProps) {
         />
       )}
       {selected && <HotelContentEditor key={`${selected.id}:${JSON.stringify(selected.content)}`} hotel={selected} token={props.token} onSaved={props.refreshHotels} />}
+      {selected&&<HotelMarketingMedia key={selected.id} hotel={selected} token={props.token}/>}
       <Panel
         title={t("الغرف والسعة", "Rooms & capacity", "Odalar ve kapasite")}
         action={<BedDouble className="text-olive" />}
@@ -308,13 +311,15 @@ export function Catalog(props: OperationsProps) {
           <Loading />
         ) : rooms.data?.roomTypes.length ? (
           <div className="grid gap-3">
-            {rooms.data.roomTypes.map((room) => (
+            {rooms.data.roomTypes.map((room) => (<div key={`${room.id}:${JSON.stringify(room)}`}>
               <RoomEditor
                 key={`${room.id}:${room.isActive}:${room.maxGuests}:${room.nameEn}`}
                 room={room}
                 token={props.token}
                 onSaved={rooms.refresh}
               />
+              {selected&&<RoomPhotosEditor hotel={selected} room={room} token={props.token} onSaved={rooms.refresh}/>}
+              </div>
             ))}
           </div>
         ) : (

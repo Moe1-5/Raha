@@ -1,5 +1,11 @@
 # Raha reservation system — local review
 
+Current release status: [Production readiness — October 18](PRODUCTION_READINESS.md).
+The older implementation notes below predate the completed account/recovery/admin
+frontend, discounts, media management and isolated client demo. Those screens now
+exist; real hosting, provider acceptance and business/operations launch gates
+remain outstanding. Production booking has not been enabled by this audit.
+
 This repo contains a React/Tailwind customer booking page (`/book`), Raha admin portal (`/admin`), hotel-staff portal (`/staff`), and a Fastify/PostgreSQL API in `api/`. The marketing site and WhatsApp links remain. **The reservation system has not been pushed or deployed.** Production booking remains off until explicitly enabled.
 
 ## Confirmed business rules

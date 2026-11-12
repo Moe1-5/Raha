@@ -69,7 +69,7 @@ export async function customerBooking(bookingId: string, authorization: string |
   const result = await pool.query(
     `SELECT b.id,b.guest_name AS "guestName",b.guest_email AS "guestEmail",b.guest_phone AS "guestPhone",
       b.check_in::text AS "checkIn",b.check_out::text AS "checkOut",b.room_count AS rooms,b.guest_count AS guests,
-      b.total_halalas AS "totalHalalas",b.status,h.name_en AS "hotelName",r.name_en AS "roomTypeName"
+      b.total_halalas AS "totalHalalas",b.subtotal_halalas AS "subtotalHalalas",b.discount_halalas AS "discountHalalas",b.discount_code AS "discountCode",b.status,h.name_en AS "hotelName",r.name_en AS "roomTypeName"
      FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id
      WHERE b.id=$1 AND ((b.access_token_hash=$2 AND b.access_token_expires_at>clock_timestamp()) OR
        EXISTS(SELECT 1 FROM customer_sessions s JOIN customer_accounts c ON c.id=s.customer_id

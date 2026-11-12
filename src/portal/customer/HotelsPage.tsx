@@ -1,10 +1,11 @@
-import { ArrowRight, BedDouble, MapPin, Sparkles } from "lucide-react";
-import { hotelImageSrc, type Hotel } from "../api";
+import { MapPin, Sparkles } from "lucide-react";
+import { type Hotel } from "../api";
 import { PortalLocale, useLocale } from "../shared/Locale";
 import { Alert, CustomerHeader, Loading } from "../shared/ui";
 import { useResource } from "../shared/hooks";
-import { hotelContent, hotelHref, resolveHotelContent } from "./hotel-content";
+import { hotelContent, resolveHotelContent } from "./hotel-content";
 import { groupHotels, cityLabel } from "./hotel-groups";
+import { HotelListingCard } from './HotelListingCard';
 
 export function HotelsPage() {
   return (
@@ -14,7 +15,7 @@ export function HotelsPage() {
   );
 }
 function Hotels() {
-  const { t, name } = useLocale(),
+  const { t } = useLocale(),
     catalog = useResource<{ hotels: Hotel[] }>("/v1/hotels");
   const presentation = useResource<{ hotels: Hotel[] }>('/v1/hotel-content');
   const hotels = presentation.data ? presentation.data.hotels.map(resolveHotelContent) : hotelContent;
@@ -80,70 +81,13 @@ function Hotels() {
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fawn" />
                 </div>
               </div>
-              <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
                 {group.hotels.map((hotel) => {
-                  const content = resolveHotelContent(hotel),
-                    online = catalog.data?.hotels.some(
+                  const online = catalog.data?.hotels.some(
                       (h) => h.slug === hotel.slug && h.roomTypes?.length,
                     );
                   return (
-                    <article
-                      key={hotel.slug}
-                      className="overflow-hidden rounded-4xl border border-coffee/10 bg-paper shadow-sm"
-                    >
-                      <a
-                        href={hotelHref(hotel.slug)}
-                        className="block bg-fawn-soft"
-                      >
-                        {content?.photos[0] ? (
-                          <img
-                            src={hotelImageSrc(content.photos[0].src)}
-                            alt={name(hotel)}
-                            width="900"
-                            height="600"
-                            loading="lazy"
-                            className="aspect-[3/2] w-full object-cover"
-                          />
-                        ) : (
-                          <span className="grid aspect-[3/2] place-items-center text-olive">
-                            <BedDouble size={64} />
-                          </span>
-                        )}
-                      </a>
-                      <div className="p-6">
-                        <p className="mb-2 flex items-center gap-2 text-xs text-olive">
-                          <MapPin size={15} />
-                          {cityLabel(hotel,t)}
-                        </p>
-                        <h3 className="text-xl font-extrabold leading-8">
-                          <a href={hotelHref(hotel.slug)}>{name(hotel)}</a>
-                        </h3>
-                        <p className="my-4 text-sm leading-7 text-coffee/60">
-                          {online
-                            ? t(
-                                "تحقق من الغرف المتاحة والأسعار لتواريخك.",
-                                "Check available rooms and rates for your dates.",
-                                "Tarihleriniz için müsait oda ve fiyatları kontrol edin.",
-                              )
-                            : t(
-                                "اكتشف الفندق وتواصل معنا لتأكيد التوفر.",
-                                "Discover the hotel and contact us to confirm availability.",
-                                "Oteli keşfedin ve müsaitliği teyit edin.",
-                              )}
-                        </p>
-                        <a
-                          className="portal-button portal-button-primary w-full"
-                          href={hotelHref(hotel.slug)}
-                        >
-                          {t(
-                            "عرض الفندق والغرف",
-                            "View hotel & rooms",
-                            "Otel ve odaları görüntüle",
-                          )}
-                          <ArrowRight size={17} className="rtl:rotate-180" />
-                        </a>
-                      </div>
-                    </article>
+                    <HotelListingCard key={hotel.slug} hotel={hotel} online={!!online} />
                   );
                 })}
               </div>

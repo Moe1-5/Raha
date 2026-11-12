@@ -4,6 +4,7 @@ import { ApiError } from './errors.js';
 import { tokenHash, verifyPassword, verifyTotp } from './security.js';
 import { audit } from './inventory.js';
 import { queueEmail } from './notifications.js';
+import { queueHotelBookingEmails } from './hotel-booking-emails.js';
 
 const columns = `id,booking_id AS "bookingId",reason,status,decision_note AS "decisionNote",created_at AS "createdAt",decided_at AS "decidedAt"`;
 
@@ -95,6 +96,7 @@ export async function decideCancellation(input: { requestId: string; adminId: st
       WHERE id=$1 RETURNING ${columns}`, [input.requestId, input.status, input.note, input.adminId]);
     await audit(client, input.adminId, `cancellation.${input.status}`, 'booking', ref.booking_id, { requestId: input.requestId, refundIssued: false });
     await notice(client, ref.booking_id, input.requestId, input.status);
+    if (input.status === 'approved') await queueHotelBookingEmails(client, ref.booking_id, true);
     return { ...result.rows[0], reused: false };
   });
 }

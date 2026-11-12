@@ -69,14 +69,19 @@ test('configurable cities and password-only admin actions preserve authorization
       const shared=await app.inject({method:'POST',url:'/v1/access/login',payload:{email:admin.email,password}});assert.equal(shared.statusCode,200,shared.body);assert.equal(shared.json().role,undefined);assert.equal(shared.json().token,undefined);assert.ok(shared.json().challengeToken);
     });
     await t.test('admin self password change needs the current password and preserves sign-in MFA',async()=>{
-      const self=await account(),newPassword='SyntheticNewAdmin2026!';
+      const self=await account(),newPassword='NewAdmin2026';
       const before=(await pool.query('SELECT totp_secret FROM users WHERE id=$1',[self.id])).rows[0].totp_secret;
+      assert.equal(newPassword.length,12);
+      assert.equal((await app.inject({method:'POST',url:'/v1/auth/password',headers:self.headers,payload:{currentPassword:password,newPassword:'TooShort123'}})).statusCode,400);
       assert.equal((await app.inject({method:'POST',url:'/v1/auth/password',headers:self.headers,payload:{currentPassword:'wrong',newPassword}})).statusCode,401);
       assert.equal((await app.inject({method:'POST',url:'/v1/auth/password',headers:self.headers,payload:{currentPassword:password,newPassword}})).statusCode,200);
       assert.equal((await app.inject({url:'/v1/auth/me',headers:self.headers})).statusCode,401);
       assert.equal((await pool.query('SELECT totp_secret FROM users WHERE id=$1',[self.id])).rows[0].totp_secret,before);
       const staffSelf=await account('hotel_staff');
       assert.equal((await app.inject({method:'POST',url:'/v1/auth/password',headers:staffSelf.headers,payload:{currentPassword:password,newPassword}})).statusCode,401);
+      const target=await account('hotel_staff'),resetAdmin=await account();
+      assert.equal((await app.inject({method:'POST',url:`/v1/admin/staff/${target.id}/reset-credentials`,headers:resetAdmin.headers,payload:{adminPassword:password,newPassword:'NewStaff2026',resetTotp:false,note:'Synthetic shorter staff password update'}})).statusCode,200);
+      assert.equal((await app.inject({url:'/v1/auth/me',headers:target.headers})).statusCode,401);
     });
     await t.test('revoked, expired and wrong-role sessions cannot use password-only admin operations',async()=>{
       const payload={hotelShareHalalas:0,status:'recorded',note:'Synthetic ledger check',adminPassword:password};

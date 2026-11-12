@@ -1,5 +1,12 @@
 # Raha reservation API
 
+Current release evidence and outstanding hosting/provider/business requirements:
+[Production readiness — October 18](../PRODUCTION_READINESS.md). Use
+`bun run production:check` in the intended production environment, or
+`node dist/cli/production-readiness.js` in the built image. Add `--launch` only
+when assessing approved live checkout. Checks are read-only and do not expose
+secret values; passing them does not prove real payments, email or backups.
+
 See [the reservation system guide](../RESERVATION_SYSTEM.md) for setup, roles, local demo, checkout, and launch gates. The API is not deployed yet and is not included in the Vercel frontend deployment; it must be hosted separately.
 
 The agreed reservation backend is implemented for local frontend integration. See [the frontend API handoff](FRONTEND_HANDOFF.md). Real-provider verification and hosting operations are separate launch gates, not completed by the local test suite.
@@ -33,7 +40,7 @@ Run the API with `EMAIL_WORKER_ENABLED=true` to deliver queued mail, or schedule
 
 ## Admin and staff account maintenance
 
-`POST /v1/auth/password` requires a current session and `{ currentPassword, totp, newPassword }`. The new password must contain 16–200 characters. Both admin and staff can change their own password. Every existing session is revoked, so the user must sign in again. Login and resets lock the same user row to prevent old credentials issuing a session during a concurrent reset.
+`POST /v1/auth/password` requires a current session, current password and a new team password of 12–200 characters. Staff also provide their current authenticator code; admins confirm with their password after normal MFA sign-in. Customer passwords retain the 16-character minimum. Every existing session is revoked, so the user must sign in again. Login and resets lock the same user row to prevent old credentials issuing a session during a concurrent reset.
 
 `POST /v1/admin/staff/:staffId/reset-credentials` requires an admin session and `{ adminPassword, adminTotp, newPassword, resetTotp, note }`. The admin must reauthenticate, not merely present a session. With `resetTotp=true`, the response returns a new authenticator secret once; share it with verified staff through a secure channel. With `false`, the existing authenticator stays unchanged. Staff sessions are revoked, but hotel assignments and active/inactive status are preserved. This endpoint cannot reset another admin. Credential changes share a limit of ten attempts per acting account per 15 minutes plus the authentication network limit. Changes are audited without passwords or authenticator secrets; configured email receives a generic security notice only.
 

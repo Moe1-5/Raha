@@ -30,8 +30,12 @@ const AuthPage = lazy(() =>
   })),
 );
 const PasswordRecoveryPage = lazy(() => import('./portal/customer/PasswordRecoveryPage').then(module => ({ default: module.PasswordRecoveryPage })));
+import { SiteMediaProvider } from './portal/shared/site-media';
+import { DevelopmentRibbon } from './components/DevelopmentRibbon';
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
+    <SiteMediaProvider>
+    <DevelopmentRibbon/>
     <Suspense
       fallback={
         <div
@@ -63,5 +67,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <App />
       )}
     </Suspense>
+    </SiteMediaProvider>
   </React.StrictMode>,
 );

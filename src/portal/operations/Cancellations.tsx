@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, query, sar, type Pagination } from '../api';
 import { useLocale } from '../shared/Locale';
 import { useAction, useResource } from '../shared/hooks';
-import { Confirmation, GrowingTextarea, PasswordInput } from '../shared/inputs';
+import { PasswordConfirmation, UpdateControls, GrowingTextarea } from '../shared/inputs';
 import { Alert, Button, Empty, Field, Loading, Pager, Panel, Refresh, Status, field } from '../shared/ui';
 import type { Cancellation } from '../shared/cancellation-types';
 type Review = Cancellation & { bookingStatus: string; guestName: string; hotelNameAr: string; hotelNameEn: string; checkIn: string; checkOut: string; totalHalalas: number };
@@ -24,16 +24,20 @@ export function CancellationReview({ token, hotelId, onChanged, renderDetail }: 
     <Pager offset={offset} next={list.data?.pagination.nextOffset} busy={list.loading} onChange={setOffset} />
   </Panel>;
 }
-function ReviewCard({ request, token, language, onChanged, renderDetail }: { request: Review; token: string; language: string; onChanged: () => void; renderDetail: (id: string) => ReactNode }) {
+export function ReviewCard({ request, token, language, onChanged, renderDetail }: { request: Review; token: string; language: string; onChanged: () => void; renderDetail: (id: string) => ReactNode }) {
   const { t } = useLocale(), action = useAction();
-  const [note, setNote] = useState(''), [password, setPassword] = useState(''), [decision, setDecision] = useState<'approved' | 'declined'>(request.bookingStatus === 'confirmed' ? 'approved' : 'declined'), [confirm, setConfirm] = useState(false), [details, setDetails] = useState(false);
+  const [note, setNote] = useState(''), [decision, setDecision] = useState<'approved' | 'declined'>(request.bookingStatus === 'confirmed' ? 'approved' : 'declined'), [confirm, setConfirm] = useState(false), [details, setDetails] = useState(false);
   function submit(event: FormEvent) { event.preventDefault(); setConfirm(true); }
-  async function save() {
+  function discard() {
+    setNote('');setDecision(request.bookingStatus === 'confirmed' ? 'approved' : 'declined');setConfirm(false);
+    action.setError('');action.setNotice('');
+  }
+  async function save(password: string) {
     await action.run(async () => {
       try {
         await api(`/v1/admin/cancellations/${request.id}/decision`, { method: 'POST', token, body: { status: decision, note, adminPassword: password } });
         setNote(''); setConfirm(false); onChanged();
-      } finally { setPassword(''); }
+      } finally { setConfirm(false); }
     }, t('تم تسجيل القرار. لم يتم استرداد أي مبلغ.', 'Decision recorded. No payment refund was issued.'));
     // Clear the confirmation after failure as credentials must be re-entered.
     setConfirm(false);
@@ -50,16 +54,17 @@ function ReviewCard({ request, token, language, onChanged, renderDetail }: { req
     <Alert>{action.error}</Alert><Alert success>{action.notice}</Alert>
     {request.status === 'pending' && <details className="mt-4 border-t border-coffee/10 pt-4"><summary className="cursor-pointer font-bold text-teal">{t('مراجعة واتخاذ قرار', 'Review and decide')}</summary>
       <form onSubmit={submit} className="mt-4 grid gap-4">
+        <UpdateControls busy={action.busy || !!action.retryAfter || confirm} disabled={decision === 'approved' && request.bookingStatus !== 'confirmed'} onDiscard={discard} />
+        <fieldset disabled={action.busy || confirm} className="contents">
         <Field label={t('القرار', 'Decision')}><select className={field} value={decision} onChange={e => setDecision(e.target.value as typeof decision)}><option value="approved" disabled={request.bookingStatus !== 'confirmed'}>{t('الموافقة على الإلغاء', 'Approve cancellation')}</option><option value="declined">{t('رفض الطلب', 'Decline request')}</option></select></Field>
         <Field label={t('سبب القرار (يظهر للعميل)', 'Decision reason (visible to customer)')}><GrowingTextarea className={field} required minLength={5} maxLength={2000} value={note} onChange={e => setNote(e.target.value)} /></Field>
-        <Field label={t('كلمة مرور المدير الحالية', 'Current admin password')}><PasswordInput required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
-        <Button type="submit" busy={action.busy || !!action.retryAfter} disabled={decision === 'approved' && request.bookingStatus !== 'confirmed'}>{t('مراجعة القرار قبل الحفظ', 'Review decision before saving')}</Button>
+        </fieldset>
       </form>
     </details>}
-    {confirm && <Confirmation title={decision === 'approved' ? t('تأكيد إلغاء الحجز؟', 'Confirm booking cancellation?') : t('تأكيد رفض الطلب؟', 'Confirm declining request?')} busy={action.busy}
-      onCancel={() => setConfirm(false)} onConfirm={() => void save()} confirmLabel={t('تأكيد القرار', 'Confirm decision')}>
-      <p>{decision === 'approved' ? t('سيُلغى الحجز وتتاح الغرف للحجز مجددًا. المدفوعات وسجل التسوية لا يتغيران تلقائيًا.', 'The booking will be cancelled and rooms made available again. Payments and the settlement ledger are not automatically changed.') : t('سيبقى الحجز دون تغيير.', 'The booking will remain unchanged.')}</p>
+    {confirm && <PasswordConfirmation title={decision === 'approved' ? t('تأكيد إلغاء الحجز؟', 'Confirm booking cancellation?') : t('تأكيد رفض الطلب؟', 'Confirm declining request?')} busy={action.busy}
+      onCancel={discard} onConfirm={password => void save(password)}>
+      <p>{decision === 'approved' ? t('سيُلغى الحجز وتتاح الغرف للحجز مجددًا. المدفوعات وسجل التسوية لا يتغيران تلقائيًا.', 'The booking will be cancelled and rooms made available again. Payments and the settlement ledger are not automatically changed.') : t('سيبقى الحجز دون تغيير، وسيُحظر استرداد دفعته الأصلية. استرداد الدفعات الإضافية منفصل.', 'The booking stays unchanged and its original-payment refunds will be blocked. Extra-payment refunds remain separate.')}</p>
       <p className="mt-3 whitespace-pre-wrap break-words">{note}</p>
-    </Confirmation>}
+    </PasswordConfirmation>}
   </article>;
 }

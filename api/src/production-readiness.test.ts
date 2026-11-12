@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { productionReadiness } from './production-readiness.js';
+const safe = {
+  NODE_ENV: 'production', DATABASE_URL: 'postgres://raha:fixture-private-only@db.internal/raha_production',
+  BOOKING_ACCESS_SECRET: 'fixture-booking-secret-only-at-least-32-characters',
+  ALLOWED_ORIGINS: 'https://raha.example', IMAGE_UPLOAD_DIR: '/var/lib/raha/images',
+  EMAIL_FROM: 'reservations@raha.example', SMTP_HOST: 'smtp.raha.example',
+  EMAIL_OUTBOX_KEY: 'a'.repeat(64), EMAIL_WORKER_ENABLED: 'true',
+};
+test('production preflight permits a safely configured dark launch without enabling payments', () => {
+  assert.deepEqual(productionReadiness(safe), []);
+  assert.ok(productionReadiness(safe, true).some(issue => issue.check === 'live-booking'));
+});
+test('preflight rejects demo settings, missing storage/email, broad proxy trust and retained bootstrap credentials', () => {
+  for (const change of [
+    { NODE_ENV: 'development' }, { DATABASE_URL: 'postgres://raha:private@db.internal/raha_demo' },
+    { DATABASE_URL: 'malformed' }, { IMAGE_UPLOAD_DIR: '' }, { EMAIL_OUTBOX_KEY: 'invalid' },
+    { SMTP_INSECURE_LOCAL: 'true' }, { EMAIL_WORKER_ENABLED: 'false' },
+    { DEV_DEMO_PASSWORD_LOGIN: 'true' }, { DEV_DEMO_SEEDING: 'true' },
+    { DEV_BROWSER_MOCK: 'true' }, { ADMIN_PASSWORD: 'fixture-only' },
+    { DEMO_GATE_PASSWORD: 'fixture-only' }, { TRUSTED_PROXY_ADDRESSES: '0.0.0.0/0' },
+    { SMTP_HOST: 'mailpit' }, { EMAIL_FROM: 'demo@example.invalid' },
+  ]) assert.ok(productionReadiness({ ...safe, ...change }).length > 0, Object.keys(change).join(','));
+});
+test('preflight output does not expose secrets and a declared scheduler is not treated as verified delivery', () => {
+  const secret = 'DoNotPrintThisPrivateFixture';
+  const result = productionReadiness({ ...safe, DATABASE_URL: `postgres://user:${secret}@db.internal/raha_review`, ADMIN_PASSWORD: secret });
+  assert.ok(!JSON.stringify(result).includes(secret));
+  assert.deepEqual(productionReadiness({ ...safe, EMAIL_WORKER_ENABLED: 'false', EMAIL_DELIVERY_SCHEDULED: 'true' }), []);
+});

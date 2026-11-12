@@ -38,18 +38,20 @@ export async function normalizeHotelImage(input: Buffer) {
   } catch { throw new ApiError(400, 'Upload a valid non-animated JPEG, PNG or WebP image (up to 20 megapixels)'); }
   finally {activeDecodes--;}
 }
-export async function storeHotelImage(hotelId: string, actorId: string, input: Buffer) {
+export async function storeHotelImage(hotelId: string|null, actorId: string, input: Buffer) {
   const normalized = await normalizeHotelImage(input);
   if (normalized.data.length > imageByteLimit) throw new ApiError(400,'Image must be no larger than 5 MB');
   const hash = createHash('sha256').update(normalized.data).digest('hex');
   let written: string | undefined;
   try {
     return await transaction(async client => {
-      if (!(await client.query('SELECT id FROM hotels WHERE id=$1 FOR UPDATE',[hotelId])).rowCount) throw new ApiError(404,'Hotel not found');
-      const existing = (await client.query('SELECT id,width,height,byte_size AS "byteSize" FROM hotel_images WHERE hotel_id=$1 AND sha256=$2',[hotelId,hash])).rows[0];
+      await client.query('SELECT id FROM users WHERE id=$1 FOR KEY SHARE',[actorId]);
+      if(hotelId) {if (!(await client.query('SELECT id FROM hotels WHERE id=$1 FOR UPDATE',[hotelId])).rowCount) throw new ApiError(404,'Hotel not found');}
+      else await client.query('SELECT pg_advisory_xact_lock(20020,1)');
+      const existing = (await client.query('SELECT id,width,height,byte_size AS "byteSize" FROM hotel_images WHERE hotel_id IS NOT DISTINCT FROM $1 AND sha256=$2',[hotelId,hash])).rows[0];
       if (existing) return { ...existing, src: imageUrl(existing.id) };
-      const count = (await client.query('SELECT count(*)::integer AS total FROM hotel_images WHERE hotel_id=$1',[hotelId])).rows[0].total;
-      if (count >= 100) throw new ApiError(409,'This hotel has reached its 100-image storage limit');
+      const count = (await client.query('SELECT count(*)::integer AS total FROM hotel_images WHERE hotel_id IS NOT DISTINCT FROM $1',[hotelId])).rows[0].total;
+      if (count >= (hotelId?100:200)) throw new ApiError(409,hotelId?'This hotel has reached its 100-image storage limit':'The site image library has reached its 200-image storage limit');
       const id = randomUUID(), directory = imageDirectory();
       await mkdir(directory,{recursive:true});
       const path = join(directory,`${id}.webp`);
@@ -57,7 +59,7 @@ export async function storeHotelImage(hotelId: string, actorId: string, input: B
       try {await file.writeFile(normalized.data);} finally {await file.close();}
       await client.query('INSERT INTO hotel_images(id,hotel_id,uploaded_by,sha256,byte_size,width,height) VALUES($1,$2,$3,$4,$5,$6,$7)',
         [id,hotelId,actorId,hash,normalized.data.length,normalized.info.width,normalized.info.height]);
-      await audit(client,actorId,'hotel.image_upload','hotel',hotelId,{imageId:id,byteSize:normalized.data.length});
+      await audit(client,actorId,hotelId?'hotel.image_upload':'site.image_upload',hotelId?'hotel':'image',hotelId??id,{imageId:id,byteSize:normalized.data.length});
       return { id, src:imageUrl(id), byteSize:normalized.data.length,width:normalized.info.width,height:normalized.info.height };
     });
   } catch(error) {

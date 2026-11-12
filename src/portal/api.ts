@@ -112,6 +112,7 @@ export type RoomType = {
   nameEn: string;
   nameTr: string;
   maxGuests: number;
+  photos?:HotelPresentation['photos'];
   isActive?: boolean;
 };
 export type Booking = {
@@ -125,6 +126,9 @@ export type Booking = {
   rooms: number;
   guests: number;
   totalHalalas?: number;
+  subtotalHalalas?:number;
+  discountHalalas?:number;
+  discountCode?:string|null;
   hotelName?: string;
   roomTypeName?: string;
   hotelId?: string;

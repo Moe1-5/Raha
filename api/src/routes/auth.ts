@@ -54,7 +54,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     if (!limit.allowed) return reply.header('Retry-After', String(limit.retryAfterSeconds)).code(429).send({ error: 'Too many authentication attempts. Please try again later.' });
     const accountLimit = await consumePublicRateLimit('credential_reauth', user.id, 10, 15 * 60);
     if (!accountLimit.allowed) return reply.header('Retry-After', String(accountLimit.retryAfterSeconds)).code(429).send({ error: 'Too many credential changes. Please try again later.' });
-    const input = parse(z.object({ currentPassword: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/).optional(), newPassword: z.string().min(16).max(200) }).strict(), request.body);
+    const input = parse(z.object({ currentPassword: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/).optional(), newPassword: z.string().min(12, 'Team password must contain 12 to 200 characters').max(200, 'Team password must contain 12 to 200 characters') }).strict(), request.body);
     reply.header('Cache-Control', 'no-store');
     return changeAccountPassword(user.id, input.currentPassword, input.totp, input.newPassword);
   });

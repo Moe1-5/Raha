@@ -7,6 +7,7 @@ import { buildApp } from './app.js';
 import { hashPassword, newTotpSecret, totpCode, tokenHash } from './security.js';
 import { createRefund, changeRefund, customerRefunds } from './refunds.js';
 import { financeSimulationEnabled } from './finance-security.js';
+import { requestCancellation, decideCancellation, withdrawCancellation } from './cancellations.js';
 
 test('refund caps, concurrent reservations, ownership, retries, uncertain results and simulation gates', async t => {
   assert.ok(!isProduction && /^\/raha_remaining_test_[a-f0-9]+$/.test(new URL(databaseUrl()).pathname), 'Dedicated disposable remaining-work test database required');
@@ -26,7 +27,102 @@ test('refund caps, concurrent reservations, ownership, retries, uncertain result
   }
   const draft = (f: Awaited<ReturnType<typeof fixture>>, amount = 3000, key = randomUUID()) => createRefund({ ...f.credentials(), paymentAttemptId: f.payment, amountHalalas: amount, reason: 'Approved synthetic refund policy', idempotencyKey: key });
   const change = (f: Awaited<ReturnType<typeof fixture>>, refundId: string, outcome: 'succeeded'|'uncertain'|'failed') => changeRefund({ ...f.credentials(), refundId, action: 'execute', outcome });
+  async function rejectCancellation(f: Awaited<ReturnType<typeof fixture>>) {
+    const request = await requestCancellation(f.booking, `Bearer ${f.access}`, 'Synthetic cancellation policy review', randomUUID());
+    return decideCancellation({...f.credentials(),requestId:request.id,status:'declined',note:'Cancellation rejected under reviewed policy'});
+  }
   try {
+    await t.test('rejection removes original funding from paginated selection and blocks direct draft requests', async () => {
+      const f = await fixture(), headers = {authorization:`Bearer ${f.token}`};
+      await rejectCancellation(f);
+      const list = await app.inject({url:`/v1/admin/refund-payments?hotelId=${f.hotel}&limit=1`,headers});
+      assert.equal(list.statusCode,200,list.body);assert.deepEqual(list.json().payments,[]);
+      const response = await app.inject({method:'POST',url:'/v1/admin/refunds',headers:{...headers,'idempotency-key':randomUUID()},
+        payload:{adminPassword:password,paymentAttemptId:f.payment,amountHalalas:1000,reason:'Attempt stale original refund form'}});
+      assert.equal(response.statusCode,409,response.body);assert.match(response.json().error,/cancellation rejection/);
+      await assert.rejects(draft(f),/cancellation rejection/);
+      assert.equal((await pool.query('SELECT count(*)::integer AS n FROM payment_refunds WHERE payment_attempt_id=$1',[f.payment])).rows[0].n,0);
+      assert.equal((await pool.query('SELECT status,total_halalas FROM bookings WHERE id=$1',[f.booking])).rows[0].status,'confirmed');
+    });
+    await t.test('pre-existing draft is history-only for execution after rejection but can be voided safely', async () => {
+      const f = await fixture(), key = randomUUID(), r = await draft(f,3000,key);
+      await rejectCancellation(f);
+      const history = await app.inject({url:`/v1/admin/refunds?hotelId=${f.hotel}`,headers:{authorization:`Bearer ${f.token}`}});
+      assert.equal(history.statusCode,200,history.body);assert.equal(history.json().refunds[0].refundBlocked,true);
+      assert.equal(history.json().refunds[0].id,r.id);
+      const stale = await app.inject({method:'POST',url:`/v1/admin/refunds/${r.id}/action`,headers:{authorization:`Bearer ${f.token}`},
+        payload:{adminPassword:password,action:'execute',outcome:'succeeded'}});
+      assert.equal(stale.statusCode,409,stale.body);
+      assert.equal((await draft(f,3000,key)).reused,true,'historical retry does not create another draft');
+      assert.equal((await pool.query('SELECT status FROM payment_refunds WHERE id=$1',[r.id])).rows[0].status,'draft');
+      assert.equal((await changeRefund({...f.credentials(),refundId:r.id,action:'void'})).status,'voided');
+      await assert.rejects(draft(f),/cancellation rejection/);
+    });
+    await t.test('extra payments remain independent and eligible after original cancellation rejection', async () => {
+      const f = await fixture();await rejectCancellation(f);
+      const extra = (await pool.query("INSERT INTO payment_attempts(hold_id,provider,provider_reference,amount_halalas,status,idempotency_key) VALUES($1,'mock',$2,10000,'paid',$3) RETURNING id",[f.hold,randomUUID(),randomUUID()])).rows[0].id;
+      const list = await app.inject({url:`/v1/admin/refund-payments?hotelId=${f.hotel}&limit=1`,headers:{authorization:`Bearer ${f.token}`}});
+      assert.equal(list.statusCode,200,list.body);assert.deepEqual(list.json().payments.map((p:{id:string})=>p.id),[extra]);
+      assert.equal(list.json().payments[0].fundingPayment,false);
+      const r = await createRefund({...f.credentials(),paymentAttemptId:extra,amountHalalas:10000,reason:'Independent extra payment refund review',idempotencyKey:randomUUID()});
+      assert.equal((await change(f,r.id,'succeeded')).status,'succeeded');
+      assert.equal((await pool.query('SELECT status FROM payment_attempts WHERE id=$1',[f.payment])).rows[0].status,'paid');
+      assert.equal((await customerRefunds(f.booking,`Bearer ${f.access}`)).refundedHalalas,0);
+    });
+    await t.test('pending or withdrawn requests do not erase rejection; later approval supersedes it', async () => {
+      const f = await fixture();await rejectCancellation(f);
+      const next = await requestCancellation(f.booking,`Bearer ${f.access}`,'Reconsider cancellation decision please',randomUUID());
+      await assert.rejects(draft(f),/cancellation rejection/);
+      await withdrawCancellation(f.booking,next.id,`Bearer ${f.access}`);
+      await assert.rejects(draft(f),/cancellation rejection/);
+      const approved = await requestCancellation(f.booking,`Bearer ${f.access}`,'New evidence for cancellation approval',randomUUID());
+      await decideCancellation({...f.credentials(),requestId:approved.id,status:'approved',note:'Approved with newly reviewed policy evidence'});
+      assert.ok((await draft(f)).id);
+    });
+    await t.test('unknown original funding fails closed after rejection even when no hotel share is set', async () => {
+      const f = await fixture();await rejectCancellation(f);
+      await pool.query('UPDATE bookings SET funding_payment_attempt_id=NULL WHERE id=$1',[f.booking]);
+      await assert.rejects(draft(f),/unknown funding requires reconciliation/);
+      const list = await app.inject({url:`/v1/admin/refund-payments?hotelId=${f.hotel}`,headers:{authorization:`Bearer ${f.token}`}});
+      assert.equal(list.statusCode,200,list.body);assert.deepEqual(list.json().payments,[]);
+    });
+    await t.test('rejection preserves completed history and allows evidence-bound uncertain reconciliation', async () => {
+      const f = await fixture(), completed = await draft(f,1000), uncertain = await draft(f,2000);
+      await change(f,completed.id,'succeeded');await change(f,uncertain.id,'uncertain');await rejectCancellation(f);
+      assert.equal((await change(f,completed.id,'succeeded')).reused,true);
+      assert.equal((await changeRefund({...f.credentials(),refundId:uncertain.id,action:'reconcile',outcome:'succeeded',reference:`mock-refund-${uncertain.id}`,note:'Evidence of already-started simulated refund outcome'})).status,'succeeded');
+      const history = await app.inject({url:`/v1/admin/refunds?hotelId=${f.hotel}`,headers:{authorization:`Bearer ${f.token}`}});
+      assert.equal(history.statusCode,200,history.body);assert.equal(history.json().refunds.length,2);
+      assert.ok(history.json().refunds.every((r:{status:string;refundBlocked:boolean})=>r.status==='succeeded'&&!r.refundBlocked));
+      assert.equal((await customerRefunds(f.booking,`Bearer ${f.access}`)).refundedHalalas,3000);
+    });
+    await t.test('a refund waiting on the booking lock rechecks a newly committed rejection', async () => {
+      const f = await fixture(), decisionAdmin = await fixture(), r = await draft(f);
+      const cancellation = await requestCancellation(f.booking,`Bearer ${f.access}`,'Synthetic concurrent cancellation decision',randomUUID());
+      const gate = await pool.connect();
+      let outcome: Promise<{error?: Error; result?: unknown}> | undefined;
+      try {
+        await gate.query('BEGIN');
+        await gate.query('SELECT id FROM bookings WHERE id=$1 FOR UPDATE',[f.booking]);
+        // Model the decision transaction while holding its shared booking lock.
+        await gate.query("UPDATE cancellation_requests SET status='declined',decision_note='Concurrent reviewed rejection',reviewed_by=$2,decided_at=clock_timestamp() WHERE id=$1",[cancellation.id,decisionAdmin.admin]);
+        outcome = change(f,r.id,'succeeded').then(result=>({result}),error=>({error}));
+        const deadline = Date.now()+5000;
+        let waiting = false;
+        while (Date.now()<deadline) {
+          waiting = (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT id,funding_payment_attempt_id,total_halalas FROM bookings%'" )).rowCount!>0;
+          if (waiting) break;
+        }
+        assert.ok(waiting,'Refund execution must wait for the cancellation booking lock');
+        await gate.query('COMMIT');
+        const settled = await outcome;
+        assert.match(settled.error?.message ?? '',/cancellation rejection/);
+        assert.equal((await pool.query('SELECT status FROM payment_refunds WHERE id=$1',[r.id])).rows[0].status,'draft');
+      } finally {
+        await gate.query('ROLLBACK');gate.release();
+        if (outcome) await outcome;
+      }
+    });
     await t.test('strict role, current MFA, amount validation and no public administrative details', async () => {
       const f = await fixture(), headers = { authorization: `Bearer ${f.token}`, 'idempotency-key': randomUUID() }, payload = { paymentAttemptId:f.payment,amountHalalas:1000,reason:'Approved synthetic refund policy',adminPassword:password,adminTotp:f.credentials().adminTotp };
       assert.equal((await app.inject({ url:'/v1/admin/refunds' })).statusCode,401);

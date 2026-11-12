@@ -32,9 +32,9 @@ export function registerHotelImageRoutes(app: FastifyInstance) {
   app.get('/v1/hotel-images/:imageId',async(request,reply)=>{
     const {imageId} = parse(z.object({imageId:uuid}),request.params);
     const admin = request.headers.authorization ? await actor(request,'admin') : null;
-    const row = (await pool.query(`SELECT i.id FROM hotel_images i JOIN hotels h ON h.id=i.hotel_id
-      WHERE i.id=$1 AND ($2::boolean OR (h.is_published AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements(COALESCE(h.content->'photos','[]'::jsonb)) p WHERE p->>'src'=$3)))`,[imageId,!!admin,imageUrl(imageId)])).rows[0];
+    const row = (await pool.query(`SELECT i.id FROM hotel_images i LEFT JOIN hotels h ON h.id=i.hotel_id
+      WHERE i.id=$1 AND ($2::boolean OR (i.hotel_id IS NULL AND EXISTS(SELECT 1 FROM site_media m,jsonb_array_elements(m.photos) p WHERE p->>'src'=$3)) OR (h.is_published AND (EXISTS (
+        SELECT 1 FROM jsonb_array_elements(COALESCE(h.content->'photos','[]'::jsonb)) p WHERE p->>'src'=$3) OR EXISTS(SELECT 1 FROM room_types r,jsonb_array_elements(r.photos) p WHERE r.hotel_id=h.id AND r.is_active AND p->>'src'=$3))))`,[imageId,!!admin,imageUrl(imageId)])).rows[0];
     if (!row) throw new ApiError(404,'Image not found');
     let bytes:Buffer;
     try { bytes = await readHotelImage(imageId); } catch(error) {

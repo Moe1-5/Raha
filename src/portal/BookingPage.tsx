@@ -49,10 +49,14 @@ type Search = {
   checkOut: string;
   rooms: number;
   guests: number;
+  discountCode?:string;
 };
 type Quote = {
   available: boolean;
   totalHalalas?: number;
+  subtotalHalalas?:number;
+  discountHalalas?:number;
+  discountCode?:string|null;
   nights?: { date: string; priceHalalas: number }[];
 };
 type Attempt = {
@@ -325,6 +329,7 @@ function BookingFlow() {
               checkOut: search.checkOut,
               rooms: search.rooms,
               guests: search.guests,
+              ...(search.discountCode?{discountCode:search.discountCode}:{}),
             },
           })
         ).id;
@@ -748,6 +753,7 @@ function BookingFlow() {
                             ))}
                           </select>
                         </Field>
+                        {!!room?.photos?.length&&hotel&&<section><h3 className="mb-3 font-bold">{name(room)}</h3><HotelGallery content={{...hotel,...resolveHotelContent(hotel),photos:room.photos}}/><p className="text-xs text-coffee/60">{t('صور توضيحية لنوع الغرفة المختار.','Illustrative photographs of the selected room type.','Seçilen oda tipinin örnek fotoğrafları.')}</p></section>}
                         <div className="grid gap-4 sm:grid-cols-2">
                           <Field label={t("تاريخ الوصول", "Check-in", "Giriş")}>
                             <input
@@ -807,6 +813,9 @@ function BookingFlow() {
                             />
                           </Field>
                         </div>
+                        <Field label={t('رمز الخصم (اختياري)','Discount code (optional)','İndirim kodu (isteğe bağlı)')} hint={t('يُحسب الخصم عند التحقق من التوفر. رمز واحد لكل حجز.','Discount is checked with availability. One code per booking.','İndirim müsaitlikle kontrol edilir. Rezervasyon başına bir kod.')}>
+                          <input className={field} dir="ltr" maxLength={32} value={search.discountCode||''} onChange={e=>update('discountCode',e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g,''))}/>
+                        </Field>
                         <Button
                           type="submit"
                           busy={action.busy}
@@ -825,6 +834,7 @@ function BookingFlow() {
                       <div className="mt-6 border-t border-coffee/10 pt-6">
                         {quote.available ? (
                           <>
+                            {!!quote.discountHalalas && <p className="mb-3 text-sm text-teal">{t('قبل الخصم','Before discount','İndirim öncesi')}: {sar(quote.subtotalHalalas||0,language)} · {quote.discountCode} −{sar(quote.discountHalalas,language)}</p>}
                             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                               <Status value="available" />
                               <strong className="text-2xl text-teal">
@@ -897,6 +907,11 @@ function BookingFlow() {
                           )
                     }
                   >
+                    <Field label={t('رمز الخصم (اختياري)','Discount code (optional)','İndirim kodu (isteğe bağlı)')}>
+                      <input className={field} dir="ltr" maxLength={32} value={search.discountCode||''} onChange={e=>update('discountCode',e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g,''))}/>
+                    </Field>
+                    <Button variant="secondary" busy={action.busy} onClick={()=>void find()}>{t('تطبيق / تحديث السعر','Apply / refresh price','Uygula / fiyatı yenile')}</Button>
+                    {!!quote?.discountHalalas && <p className="my-3 text-sm text-teal">{quote.discountCode}: −{sar(quote.discountHalalas,language)} · {t('الإجمالي','Total','Toplam')}: {sar(quote.totalHalalas||0,language)}</p>}
                     {!quote && (
                       <Button
                         variant="secondary"

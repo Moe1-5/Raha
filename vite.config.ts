@@ -1,6 +1,9 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
-export default defineConfig({
+import { validateProductionBuildEnvironment } from './scripts/production-build-env.mjs';
+export default defineConfig(({mode, command}) => {
+  if (command === 'build') validateProductionBuildEnvironment({ ...loadEnv(mode, process.cwd(), ''), ...process.env });
+  return {
   plugins: [react()],
   server: {
     proxy: {
@@ -16,4 +19,5 @@ export default defineConfig({
     },
   },
   build: { target: "es2020", sourcemap: false },
+  };
 });

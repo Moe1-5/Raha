@@ -16,6 +16,7 @@ type CustomerAccess = {
 };
 type LoginResult =
   | CustomerAccess
+  | Omit<Session, "expiresAt">
   | { verificationRequired: true; challengeToken: string };
 export function AuthPage() {
   return (

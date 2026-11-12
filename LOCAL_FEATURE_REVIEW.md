@@ -1,6 +1,10 @@
 # Accounts, hotel content and cancellations — local review
 
-Launch from `C:\Users\albad\Desktop\company-project\Raha`:
+The active feature checkout is on `codex/backend-foundation`, separate from
+production `main`. The latest draft and its follow-up changes are currently
+uncommitted here. Launch from:
+
+`C:\mnt\c\Users\albad\desktop\company-project\Raha\latest-features`
 
 ```powershell
 docker compose up --watch
@@ -11,6 +15,86 @@ docker compose up --watch
 - Shared login: `/login`; customer registration: `/register`.
 - Customer password recovery: `/forgot-password`.
 - Admin: `/admin/ar/` or `/admin/en/`; staff: `/staff/ar/` or `/staff/en/`.
+
+## Discount and media review (October 13)
+
+1. Admin → Discount codes: enter a custom code, or leave it blank for automatic
+   generation. Custom codes allow 3–32 English letters, numbers, underscores or
+   hyphens; letters are normalized to uppercase. Set a percentage (1–90) or fixed SAR discount, optional maximum
+   discount/minimum subtotal/hotel restriction, acceptance dates in your device's
+   time zone, and a usage limit. Amounts accept at most two decimal places.
+2. Submit. The generated code remains visible in a selectable success message.
+   The list distinguishes available, scheduled, expired, disabled, fully used,
+   and temporarily reserved codes. Refresh reloads server usage counts; schedule
+   labels update every 30 seconds. These labels are informative: the server makes
+   the authoritative decision at quoting and reserving time.
+3. Customer → booking: enter the code before quoting/holding. Check the original
+   subtotal, discount and payable total. Changing/removing the code invalidates
+   the previous quote. The payable total must remain at least SAR 1.00.
+4. A hold reserves a use until expiry; confirmation consumes it permanently.
+   Later cancellation/refund does not make that use available again. Disabling
+   a code prevents new discounted holds but does not alter an existing held price.
+5. Admin → Website images: choose a site-wide position. Arabic, English and
+   Turkish each have a separate upload area, caption/order editor, preview and
+   save button. Upload from your device or select from the retained library.
+   Saving a language does not publish or discard another language's draft.
+   This menu contains no hotel-named or hotel-room positions. Hero accepts one
+   static image or 2–24 images rotating every five
+   seconds, independently per language. Up/down controls set the rotation order.
+   Preview the slideshow before saving; hover/focus pauses motion, and reduced
+   motion disables auto-advance. Offers and flight/bus image positions accept
+   up to 24 images and are optional in Arabic, English and Turkish independently.
+   Publishing images displays that language's section with localized text.
+   "Hide this section for this language", then Save & publish, stores an empty
+   gallery and hides it without deleting files or modifying another language.
+   Empty flight/bus galleries hide their individual cards; with no services or
+   offers, the whole block and its navigation links disappear. Offers may appear
+   alone. Existing Turkish defaults remain; Arabic/English stay empty unless
+   configured. Previously saved Arabic/English service or offer images now appear.
+   Logos and other individual positions accept one image.
+   Built-in defaults now match production: Arabic Verta hero, Turkish flight/bus
+   hero, localized Verta/Rafahya cards, no expired National Day/September campaign.
+   Existing saved image selections remain authoritative; use "Use built-in
+   defaults", then save, to deliberately replace an older saved selection.
+   This does not modify hotel/room galleries. Flight/bus inquiries use
+   +90 554 749 01 37; room inquiries keep the existing contact number.
+6. Hotel/room galleries use that hotel's image library. Site-level uploads and
+   another hotel's files cannot be attached to a room. Unsaved uploads remain
+   private; explicitly saving an empty gallery hides its image in that language.
+7. Hotel photo slides advance every three seconds. Pause/Play is above the
+   photograph. The transparent frame follows the displayed image width; arrows
+   remain eight pixels inside its edges for portrait and landscape photographs.
+8. Admin → Website images → Hero background (poster half): use the desired
+   language's column to drop/select one site-library image, preview and save.
+   This is separate from the hero slideshow. The background covers the existing
+   poster-side region (mirrored for Arabic); its edges may be cropped to fill.
+   Choose "Use beige background", then save, to remove the artwork without
+   deleting the stored file. Unconfigured languages and failed image loads retain
+   the original beige background. No database migration or production change.
+
+October 14 verification: 82 frontend checks, the complete 58-node
+discount/media and related isolated integration regression run, both TypeScript checks,
+and the frontend build passed. Integration tests used a newly created disposable
+database, not `raha_review`. Its 6 bookings and 9 hotels were unchanged. Browser
+checks confirmed Turkish hero rotation, retained sections, image-relative arrows,
+and hotel gallery pause/manual navigation. No production writes or live money.
+The background increment also passed its eight-node isolated media/discount
+integration run, including admin-only editing, one-image limits, locale isolation,
+restart persistence and removal back to beige. The live preview retained its
+existing hero poster and beige background; no saved review image choices changed.
+The three-language editor's structural/isolation tests and build passed. Its
+live admin visual check is pending user MFA sign-in; no authenticator secret was
+read, MFA bypassed, or existing artwork changed for browser testing.
+
+To rerun the disposable regression checks from this checkout:
+
+```powershell
+docker compose exec -T -e TEST_DATABASE_ADMIN_URL=postgres://raha:raha-local-only@postgres:5432/postgres backend bun run test:local-discount-media --regression
+```
+
+The helper accepts the Docker hostname only with the isolated local review
+configuration. It creates and removes only its own randomly named test database;
+it never reseeds the review database or deletes unrelated existing test databases.
 
 The local inbox uses the official Mailpit Docker image pinned to v1.31.4.
 See https://mailpit.axllent.org/docs/install/docker/ and
@@ -33,6 +117,50 @@ It does not send real email. Never use this review Compose file in production.
 Email changes and self-service staff/admin recovery are deliberately not enabled:
 they require separate identity-verification flows, not ordinary profile editing.
 
+Admin/staff password updates and admin-driven staff password resets now require
+12–200 characters, not 16. Current-password verification has no new length
+requirement; it verifies the existing password. Customer passwords and initial
+staff account creation retain the 16-character minimum. Team sign-in MFA remains
+required and password changes/reset still revoke the affected user's sessions.
+
+Support messages and closing a conversation do not approve or reject a refund.
+The selected policy instead blocks original-payment refunds after the latest
+decided cancellation is declined. A later pending/withdrawn request cannot erase
+that rejection; a later approval supersedes it. Independent extra payments are
+not blocked. Unknown funding fails closed until reconciled.
+There is no timed unlock or cross-form financial bulk update. Ledger, refund,
+payout and cancellation forms now have Update and Discard controls at the top.
+Required field validation runs before a final password confirmation opens.
+Credentials exist only in that dialog and are not cached or persisted. Discard,
+including dialog cancellation/Escape, restores the initial draft; collapsing its
+details or navigating away also discards edits. A payout discard also clears its
+selected entries. Failed saves show an error without publishing changes.
+The 12-character team update boundary passed isolated API tests, including
+wrong-password rejection, unchanged sign-in MFA and revocation of old sessions.
+The complete 50-node disposable integration regression and build passed; no
+password was changed on the review or production accounts.
+
+### Manual review of Update and refund rejection
+
+1. Open an editable ledger/refund/payout/cancellation form. Change fields without
+   pressing Update: no save request is sent. Press Discard, collapse/reopen, or
+   leave/re-enter the section: unsaved values should be reset.
+2. Complete the required fields, press the top Update button and check the final
+   dialog. Its password starts blank and has no new-password length minimum.
+   Discard/Escape resets the draft. Confirm checks the current password on the
+   server; sign-in MFA and individual financial-action authorization remain.
+3. Decline a synthetic booking cancellation. Its original payment disappears
+   from refund selection; a stale open form/direct request receives a conflict.
+   Existing original-payment drafts remain in history with a blocking notice;
+   they can only be voided, releasing the reserved amount. Nothing is deleted
+   or refunded automatically. Completed history and evidence-based review of
+   already-uncertain results remain available. Extra payments stay independent.
+4. Automated verification: 75 frontend structural/logic checks, 57 isolated API
+   regression nodes (including booking-lock contention), backend type checking
+   and the frontend build pass. Interactive admin review still requires the user
+   to complete the normal preview MFA sign-in; no authenticator was bypassed.
+   No deployment, review-data reseed or live financial execution occurred.
+
 ## Hotel review
 
 1. Admin → Hotels & rooms: choose a hotel. Edit descriptions in Arabic, English
@@ -54,6 +182,12 @@ they require separate identity-verification flows, not ordinary profile editing.
 6. In Cities & destinations, add the Arabic/English/Turkish display names and
    unique English URL identifier. New cities appear in hotel forms and their own
    customer hotel groups. Adding a city never creates inventory or activates booking.
+7. For supported existing properties, expand "This hotel's homepage artwork
+   (optional)" beneath its regular gallery. Card/poster, room, buffet and lobby
+   homepage overrides now live here, under the selected hotel, rather than in
+   Website images. Each uses independent Arabic/English/Turkish columns. Saved
+   overrides are retained without a migration; no images are deleted. Ordinary
+   property and room galleries retain their existing per-hotel upload library.
 
 ### Image storage and backup
 

@@ -4,7 +4,7 @@ import {
   CalendarDays,
   BedDouble,
   BusFront,
-  Check,
+  Plane,
   Clock3,
   Mail,
   Phone,
@@ -22,11 +22,15 @@ import {
 } from "./components/MarketingSections";
 import { SocialLinks } from "./components/SocialLinks";
 import { getCopy, type Language } from "./i18n";
-import { directMessage, whatsappUrl } from "./lib/whatsapp";
+import { directMessage, whatsappUrl,travelWhatsappUrl } from "./lib/whatsapp";
+import { MarketingImageSlider,seasonCopy } from './components/MarketingImageSlider';
+import { TravelServices,travelHeroCopy } from './components/TravelServices';
+import { HeroBackground } from './components/HeroBackground';
 import { useResource } from './portal/shared/hooks';
 import { hotelImageSrc, type Hotel } from './portal/api';
 import { hotelContent, hotelHref, resolveHotelContent } from './portal/customer/hotel-content';
 import { groupHotels, cityLabel } from './portal/customer/hotel-groups';
+import { useSiteMedia,defaultSiteImages } from './portal/shared/site-media';
 
 function initialLanguage(): Language {
   const stored = localStorage.getItem("rihlat-language");
@@ -37,10 +41,9 @@ function App() {
   const [language, setLanguage] = useState<Language>(initialLanguage);
   const copy = useMemo(() => getCopy(language), [language]);
   const directWhatsapp = whatsappUrl(directMessage(language));
-  const heroPoster =
-    language === "tr"
-      ? "/assets/rafahiya-alkaram-hero-tr.png"
-      : "/assets/promo.jpeg";
+  const media=useSiteMedia();
+  const optionalSections=media.optionalSections(language);
+  const heroSlides=media.slides('hero',language,language==='tr'?'Uçuş ve otobüs hizmetleri':copy.vertaName).map((slide,index)=>!media.configured('hero',language)&&language==='tr'?{...slide,label:index===0?'Uçuş hizmetleri':'Otobüs hizmetleri'}:slide);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -71,38 +74,35 @@ function App() {
             className="hero-grid-pattern absolute inset-y-0 start-0 w-72 opacity-40"
             aria-hidden="true"
           />
-          <div className="absolute inset-x-0 bottom-0 h-1/2 bg-fawn-soft/70 lg:inset-y-0 lg:start-auto lg:end-0 lg:h-auto lg:w-[38%]" />
+          <HeroBackground src={media.image('hero-background',language,'')}/>
 
-          <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:gap-20 lg:px-8">
+          <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-20 lg:px-8">
             <div className="min-w-0">
               <div className="mb-7 inline-flex max-w-full items-center gap-2 rounded-full bg-teal px-2 py-1.5 pe-4 text-xs font-black leading-5 text-white sm:text-sm">
-                <span
-                  className="grid min-h-9 min-w-9 place-items-center rounded-full bg-campaign-green px-2"
-                  dir="ltr"
-                >
-                  96
-                </span>
-                <span>{copy.campaignKicker}</span>
+                <BedDouble size={16} aria-hidden="true" />
+                <span>{seasonCopy[language]}</span>
               </div>
 
-              <p className="eyebrow">{copy.heroEyebrow}</p>
+              <p className="eyebrow">{language==='tr'?travelHeroCopy.eyebrow:copy.heroEyebrow}</p>
               <h1 className="max-w-3xl font-display text-[clamp(2.45rem,11vw,4.25rem)] font-black leading-[1.28] tracking-[-0.02em] text-coffee-deep rtl:leading-[1.45] lg:text-[clamp(4rem,6vw,5.7rem)]">
-                {copy.heroTitle}
+                {language==='tr'?travelHeroCopy.title:copy.heroTitle}
               </h1>
               <p className="mt-5 max-w-2xl text-base leading-8 text-coffee/65 sm:text-lg sm:leading-9">
-                {copy.heroBody}
+                {language==='tr'?travelHeroCopy.body:copy.heroBody}
               </p>
 
-              <div className="mt-8 grid gap-3 sm:flex sm:flex-wrap sm:items-center">
+              <div className="hero-actions mt-8 grid gap-3 sm:flex sm:flex-wrap sm:items-center">
                 <a
-                  href="/book"
+                  href={language==='tr'?travelWhatsappUrl('Merhaba, uçuş ve otobüs organizasyonu hakkında bilgi almak istiyorum.'):'/book'}
+                  target={language==='tr'?'_blank':undefined}
+                  rel={language==='tr'?'noopener noreferrer':undefined}
                   className="primary-button bg-[#196b51] hover:bg-[#125540]"
                 >
-                  <CalendarDays size={20} aria-hidden="true" />
-                  {copy.startRequest}
+                  {language==='tr'?<SiWhatsapp size={20} aria-hidden="true"/>:<CalendarDays size={20} aria-hidden="true" />}
+                  {language==='tr'?travelHeroCopy.contact:copy.startRequest}
                 </a>
-                <a href="#hotels" className="secondary-button">
-                  {copy.exploreHotels}
+                <a href={language==='tr'&&optionalSections.travel?'#travel-services':'#hotels'} className="secondary-button">
+                  {language==='tr'&&optionalSections.travel?travelHeroCopy.explore:copy.exploreHotels}
                   <ArrowDown size={18} aria-hidden="true" />
                 </a>
               </div>
@@ -112,9 +112,9 @@ function App() {
                 aria-label="Highlights"
               >
                 {[
-                  [Clock3, copy.service24],
-                  [Wifi, copy.freeWifi],
-                  [Zap, copy.fastRequest],
+                  [language==='tr'?Plane:Clock3, language==='tr'?'Uçuş organizasyonu':copy.service24],
+                  [language==='tr'?BusFront:Wifi, language==='tr'?'Grup ulaşımı':copy.freeWifi],
+                  [Zap, language==='tr'?'Hızlı iletişim':copy.fastRequest],
                 ].map(([Icon, label]) => {
                   const HighlightIcon = Icon as typeof Clock3;
                   return (
@@ -132,35 +132,10 @@ function App() {
               </ul>
             </div>
 
-            <div className="relative mx-auto w-full max-w-[28rem]">
-              <div
-                className="absolute -inset-3 translate-x-2 translate-y-4 rounded-4xl border-2 border-fawn"
-                aria-hidden="true"
-              />
-              <figure className="relative rounded-4xl bg-paper p-2.5 shadow-card sm:p-3">
-                <img
-                  src={heroPoster}
-                  alt={
-                    language === "tr"
-                      ? "Rihlat Al Raha Türkçe otel kampanyası"
-                      : "عرض فندقي من رحلة الراحة"
-                  }
-                  className="max-h-[42rem] w-full rounded-[1.55rem] bg-teal object-contain"
-                  width="1080"
-                  height="1440"
-                />
-                <figcaption
-                  className={`${language === "tr" ? "mt-2" : "absolute inset-x-5 bottom-5"} flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/25 bg-coffee-deep/90 px-4 py-3 text-white backdrop-blur`}
-                >
-                  <span className="text-xs leading-5 text-white/70">
-                    {copy.limitedOffer}
-                  </span>
-                  <strong className="text-sm leading-6">
-                    {copy.septemberOffer}
-                  </strong>
-                </figcaption>
-              </figure>
-            </div>
+            {heroSlides.length>0&&<div className="relative mx-auto w-full max-w-[28rem]" data-hero-poster>
+              <div className="absolute -inset-3 translate-x-2 translate-y-4 rounded-4xl border-2 border-fawn" aria-hidden="true"/>
+              <div className="relative rounded-4xl bg-paper p-2.5 shadow-card sm:p-3"><MarketingImageSlider slides={heroSlides} language={language} footer/></div>
+            </div>}
           </div>
         </section>
 
@@ -178,9 +153,15 @@ function App() {
 
             <div className="grid gap-12">{groupHotels(properties).map(group => <section key={group.city}>
               <div className="mb-6 flex items-center gap-4"><span className="h-2 w-2 rounded-full bg-fawn" /><h3 className="min-w-0 break-words text-2xl font-extrabold">{cityLabel(group.hotels[0],(ar,en,tr)=>language==='ar'?ar:language==='tr'?(tr||en):en)}</h3><span className="h-px flex-1 bg-gradient-to-r from-fawn/20 via-fawn to-fawn/20" /><span className="h-2 w-2 rounded-full bg-fawn" /></div>
-              <div className="grid gap-6 lg:grid-cols-2">{group.hotels.map(hotel => {
+              <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{group.hotels.map(hotel => {
                 const propertyName = language === 'ar' ? hotel.nameAr : language === 'en' ? hotel.nameEn : hotel.nameTr;
-                return <HotelCard key={hotel.slug} hotel={hotel.slug} image={hotelImageSrc(hotel.photos[0]?.src || '')} city={cityLabel(hotel,(ar,en,tr)=>language==='ar'?ar:language==='tr'?(tr||en):en)} label={copy.featuredHotel} name={propertyName} description={hotel.description[localizedIndex]} amenities={hotel.amenities.map(a => a[localizedIndex])} bookingLabel={copy.chooseHotel} bookingHref={hotelHref(hotel.slug)} mapLabel={copy.viewMap} mapHref={`https://www.google.com/maps?q=${encodeURIComponent(propertyName)}`} />;
+                const cardSlots:Record<string,string>={'verta-hotel-mahbas':'verta-card','rafahya-al-kiram':'rafahya-card','miraj-tayba':'miraj','diwan-al-hijrah':'diwan','arjwan-al-rose':'arjwan','abraj-tabah':'abraj'};
+                const cardSlot=cardSlots[hotel.slug];
+                const originalPhotos=hotelContent.find(h=>h.slug===hotel.slug)?.photos||[];
+                const customPhotos=hotel.content&&JSON.stringify(hotel.photos.map(p=>p.src))!==JSON.stringify(originalPhotos.map(p=>p.src));
+                const cover=cardSlot&&(media.configured(cardSlot,language)||!customPhotos)?media.image(cardSlot,language,defaultSiteImages(cardSlot,language)[0]):hotelImageSrc(hotel.photos[0]?.src||'');
+                const maps:Record<string,string>={'verta-hotel-mahbas':'https://www.google.com/maps?q=Verta+Hotel+Mahbas%2C+Mahbas+jin%2C+Alaziziyyah%2C+Makkah+24235&ftid=0x15c20591f74560dd:0x76b2c4bc6eaf53ef','rafahya-al-kiram':'https://maps.app.goo.gl/BmHga3nZ9fpf2VYb6','miraj-tayba':'https://www.google.com/maps?q=Meraj+Hotel+Taiba%2C+Madinah+42311&ftid=0x15bdbfaeb180d789:0x50cdb4833d80e78b'};
+                return <HotelCard key={hotel.slug} hotel={hotel.slug} image={cover} city={cityLabel(hotel,(ar,en,tr)=>language==='ar'?ar:language==='tr'?(tr||en):en)} label={copy.featuredHotel} name={propertyName} description={hotel.description[localizedIndex]} amenities={hotel.amenities.map(a => a[localizedIndex])} bookingLabel={copy.chooseHotel} bookingHref={hotelHref(hotel.slug)} mapLabel={copy.viewMap} mapHref={maps[hotel.slug]||`https://www.google.com/maps?q=${encodeURIComponent(propertyName)}`} />;
               })}</div>
             </section>)}</div>
           </div>
@@ -188,80 +169,7 @@ function App() {
 
         <HotelHighlights language={language} copy={copy} />
 
-        <section
-          id="offers"
-          className="relative scroll-mt-28 overflow-hidden bg-teal py-16 text-white sm:py-24"
-        >
-          <div
-            className="absolute -bottom-36 -end-12 text-[20rem] font-black leading-none text-white/[0.035]"
-            aria-hidden="true"
-          >
-            96
-          </div>
-          <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16 lg:px-8">
-            <div>
-              <p className="mb-3 text-xs font-black uppercase tracking-[0.14em] text-fawn">
-                {copy.offerEyebrow}
-              </p>
-              <h2 className="font-display text-3xl font-black leading-[1.35] sm:text-5xl rtl:leading-[1.5]">
-                {copy.offerTitle}
-              </h2>
-              <p className="mt-5 max-w-xl text-sm leading-7 text-white/70 sm:text-base sm:leading-8">
-                {copy.offerBody}
-              </p>
-              <ul className="my-7 grid gap-3">
-                {[
-                  copy.renovatedStay,
-                  copy.breakfastIncluded,
-                  copy.supportAnytime,
-                ].map((feature) => (
-                  <li
-                    key={feature}
-                    className="flex items-center gap-3 text-sm font-extrabold"
-                  >
-                    <span className="grid h-7 w-7 place-items-center rounded-full bg-fawn text-coffee">
-                      <Check size={15} strokeWidth={3} aria-hidden="true" />
-                    </span>
-                    {feature}
-                  </li>
-                ))}
-              </ul>
-              <a
-                href="/book"
-                className="primary-button bg-fawn text-coffee-deep hover:bg-[#edc98f]"
-              >
-                <CalendarDays size={20} aria-hidden="true" />
-                {copy.getOffer}
-              </a>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              {(language === "tr"
-                ? [
-                    "/assets/rafahiya-alkaram-hero-tr.png",
-                    "/assets/promo-tyr-2.jpeg",
-                  ]
-                : ["/assets/promo-3.jpeg", "/assets/promo.jpeg"]
-              ).map((image, index) => (
-                <figure
-                  key={image}
-                  className={`grid place-items-center rounded-4xl border border-white/15 bg-white/[0.07] p-2 shadow-2xl ${
-                    index === 1 ? "sm:translate-y-8" : ""
-                  }`}
-                >
-                  <img
-                    src={image}
-                    alt={copy.offerTitle}
-                    className="max-h-[38rem] w-full rounded-[1.6rem] object-contain"
-                    loading="lazy"
-                    width="1080"
-                    height="1440"
-                  />
-                </figure>
-              ))}
-            </div>
-          </div>
-        </section>
+        <TravelServices language={language}/>
 
         <section
           id="about"
@@ -331,7 +239,7 @@ function App() {
         >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="rounded-4xl bg-fawn-soft p-6 text-center sm:p-12">
-              <h2 className="section-title">{copy.startRequest}</h2>
+              <h2 className="section-title mx-auto">{copy.startRequest}</h2>
               <p className="mx-auto mb-6 max-w-2xl text-sm leading-8 text-coffee/65">
                 {copy.stayBody}
               </p>

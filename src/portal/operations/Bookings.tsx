@@ -80,6 +80,7 @@ export function BookingDetail({ id, token }: { id: string; token: string }) {
               </dd>
               <dt>{t("الإجمالي", "Total", "Toplam")}</dt>
               <dd>{sar(detail.data.booking.totalHalalas || 0, language)}</dd>
+              {!!detail.data.booking.discountHalalas&&<><dt>{t('قبل الخصم','Before discount','İndirim öncesi')}</dt><dd>{sar(detail.data.booking.subtotalHalalas||0,language)}</dd><dt>{t('رمز الخصم','Discount code','İndirim kodu')}</dt><dd>{detail.data.booking.discountCode} · −{sar(detail.data.booking.discountHalalas,language)}</dd></>}
             </dl>
             <div className="mt-5 grid gap-3">
               {detail.data.nights.map((n) => (

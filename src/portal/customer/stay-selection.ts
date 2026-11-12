@@ -6,6 +6,7 @@ export type StaySelection = {
   checkOut: string;
   rooms: number;
   guests: number;
+  discountCode?:string;
 };
 export function parseStaySelection(value: unknown): StaySelection | null {
   if (!value || typeof value !== "object") return null;
@@ -22,7 +23,7 @@ export function parseStaySelection(value: unknown): StaySelection | null {
     s.rooms > 10 ||
     !Number.isInteger(s.guests) ||
     s.guests < 1 ||
-    s.guests > 50
+    s.guests > 50 || (s.discountCode!==undefined && (typeof s.discountCode!=='string'||!/^([A-Z0-9][A-Z0-9_-]{2,31})?$/.test(s.discountCode)))
   )
     return null;
   return {
@@ -32,6 +33,7 @@ export function parseStaySelection(value: unknown): StaySelection | null {
     checkOut: s.checkOut,
     rooms: s.rooms,
     guests: s.guests,
+    ...(s.discountCode?{discountCode:s.discountCode}:{}),
   };
 }
 export function readStaySelection(): StaySelection | null {

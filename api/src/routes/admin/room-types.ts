@@ -5,6 +5,8 @@ import { ApiError } from '../../errors.js';
 import { audit } from '../../inventory.js';
 import { parse, uuid, names } from '../../http/validation.js';
 import { actor } from '../../http/authentication.js';
+import { photosSchema } from '../../hotel-content.js';
+import { uploadedImagePattern } from '../../hotel-image-urls.js';
 
 export function registerAdminRoomTypesRoutes(app: FastifyInstance): void {
   app.post('/v1/admin/hotels/:hotelId/room-types', async (request, reply) => {
@@ -25,7 +27,7 @@ export function registerAdminRoomTypesRoutes(app: FastifyInstance): void {
     await actor(request, 'admin');
     const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
     const result = await pool.query(`SELECT id,name_ar AS "nameAr",name_en AS "nameEn",name_tr AS "nameTr",
-      max_guests AS "maxGuests",is_active AS "isActive" FROM room_types WHERE hotel_id=$1 ORDER BY created_at,id`, [hotelId]);
+      max_guests AS "maxGuests",is_active AS "isActive",photos FROM room_types WHERE hotel_id=$1 ORDER BY created_at,id`, [hotelId]);
     return { roomTypes: result.rows };
   });
 
@@ -41,6 +43,15 @@ export function registerAdminRoomTypesRoutes(app: FastifyInstance): void {
       if (!changed.rowCount) throw new ApiError(404, 'Room type not found');
       await audit(client, user.id, 'room_type.update', 'room_type', roomTypeId, input);
       return changed.rows[0];
+    });
+  });
+  app.put('/v1/admin/room-types/:roomTypeId/photos',{bodyLimit:128000},async request=>{
+    const user=await actor(request,'admin'),{roomTypeId}=parse(z.object({roomTypeId:uuid}),request.params),{photos}=parse(z.object({photos:photosSchema}).strict(),request.body);
+    return transaction(async client=>{
+      const room=(await client.query('SELECT hotel_id FROM room_types WHERE id=$1 FOR UPDATE',[roomTypeId])).rows[0];if(!room)throw new ApiError(404,'Room type not found');
+      const ids=photos.map(p=>uploadedImagePattern.exec(p.src)?.[1]).filter(Boolean);
+      if(ids.length&&(await client.query('SELECT id FROM hotel_images WHERE hotel_id=$1 AND id=ANY($2::uuid[])',[room.hotel_id,ids])).rowCount!==ids.length)throw new ApiError(400,'Choose uploaded images belonging to this hotel');
+      await client.query('UPDATE room_types SET photos=$2 WHERE id=$1',[roomTypeId,JSON.stringify(photos)]);await audit(client,user.id,'room_type.photos','room_type',roomTypeId,{photos:photos.length});return {id:roomTypeId,photos};
     });
   });
 }

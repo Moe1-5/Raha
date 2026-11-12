@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 // Independent snapshot of the API contract before the modular route refactor.
 const expectedEndpoints = [
+  {"method":"GET","url":"/v1/admin/hotels/:hotelId/booking-emails","developmentOnly":false},
+  {"method":"PUT","url":"/v1/admin/hotels/:hotelId/booking-emails","developmentOnly":false},
   {"method":"POST","url":"/v1/admin/hotels/:hotelId/images","developmentOnly":false},
   {"method":"GET","url":"/v1/admin/hotels/:hotelId/images","developmentOnly":false},
   {"method":"GET","url":"/v1/hotel-images/:imageId","developmentOnly":false},

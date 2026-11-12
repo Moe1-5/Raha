@@ -52,14 +52,14 @@ export async function createCheckout(input: { holdId: string; guestName: string;
     }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 2))', [input.idempotencyKey]);
     const previous = await client.query<{ id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; expires_at: Date; total_halalas: number; status: string; customer_id: string | null }>(
-      `SELECT c.id,c.hold_id,c.guest_name,c.guest_email,c.guest_phone,c.expires_at,h.total_halalas,c.status,c.customer_id
+      `SELECT c.id,c.hold_id,c.guest_name,c.guest_email,c.guest_phone,c.expires_at,h.total_halalas,h.subtotal_halalas,h.discount_halalas,h.discount_code,c.status,c.customer_id
        FROM checkout_sessions c JOIN booking_holds h ON h.id=c.hold_id WHERE c.idempotency_key=$1`, [input.idempotencyKey]);
     if (previous.rows[0]) {
       const row = previous.rows[0];
       if (row.hold_id !== input.holdId || row.guest_name !== input.guestName || row.guest_email !== input.guestEmail || row.guest_phone !== input.guestPhone || row.customer_id !== (input.customerId ?? null)) throw new ApiError(409, 'Idempotency key already used for another checkout');
       return publicCheckout(row, true);
     }
-    const hold = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
+    const hold = await client.query<Hold & {subtotal_halalas:number;discount_halalas:number;discount_code:string|null}>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at,subtotal_halalas,discount_halalas,discount_code
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [input.holdId]);
     const row = hold.rows[0];
     if (!row) throw new ApiError(404, 'Hold not found');
@@ -70,13 +70,13 @@ export async function createCheckout(input: { holdId: string; guestName: string;
       `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null]);
-    return publicCheckout({ id, expires_at: row.expires_at, total_halalas: row.total_halalas, status: 'pending' }, false);
+    return publicCheckout({ ...row,id, status: 'pending' }, false);
   });
 }
 
-function publicCheckout(row: { id: string; expires_at: Date; total_halalas: number; status: string }, reused: boolean) {
+function publicCheckout(row: { id: string; expires_at: Date; total_halalas: number; status: string;subtotal_halalas?:number;discount_halalas?:number;discount_code?:string|null }, reused: boolean) {
   return { id: row.id, clientToken: derivedToken('checkout', row.id), expiresAt: row.expires_at,
-    amountHalalas: row.total_halalas, currency: 'SAR', status: row.status, mode: paymentMode(),
+    amountHalalas: row.total_halalas,subtotalHalalas:row.subtotal_halalas??row.total_halalas,discountHalalas:row.discount_halalas??0,discountCode:row.discount_code??null, currency: 'SAR', status: row.status, mode: paymentMode(),
     publishableKey: paymentMode() === 'moyasar' ? process.env.MOYASAR_PUBLISHABLE_KEY : undefined, reused };
 }
 

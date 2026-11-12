@@ -1,5 +1,20 @@
 // Translate API messages at the display boundary; language paths alone cannot do this.
 const arabic: Record<string, string> = {
+  'Discount amounts must use at most two decimal places':'أدخل مبلغ الخصم بالريال مع منزلتين عشريتين كحد أقصى.',
+  'Discount amount is outside the supported range':'المبلغ يتجاوز الحد المسموح وهو مليون ريال.',
+  'Enter a valid discount code':'أدخل رمزًا من ٣ إلى ٣٢ حرفًا باستخدام الحروف الإنجليزية والأرقام والشرطات فقط.',
+  'Select a valid discount type':'اختر نوع خصم صالحًا.',
+  'Enter a valid discount value':'أدخل قيمة خصم موجبة. النسبة المئوية يجب أن تكون عددًا صحيحًا من ١ إلى ٩٠.',
+  'Discount cap must be greater than zero':'يجب أن يكون الحد الأقصى للخصم أكبر من صفر.',
+  'Discount end must be after its start':'يجب أن يكون وقت انتهاء الرمز بعد وقت بدايته.',
+  'Discount usage limit must be between 1 and 1000000':'عدد الاستخدامات يجب أن يكون عددًا صحيحًا من ١ إلى مليون.',
+  'Discount must leave at least SAR 1.00 payable':'يجب أن يبقى مبلغ ريال واحد على الأقل للدفع بعد الخصم.',
+  'Discount code is invalid, expired or unavailable for this booking':'رمز الخصم غير صالح أو منتهي أو غير متاح لهذا الحجز. تحقق من الشروط أو أزل الرمز.',
+  'Discount code already exists':'رمز الخصم موجود بالفعل. اختر رمزًا آخر.',
+  'Discount code not found':'لم يتم العثور على رمز الخصم.',
+  'Choose uploaded images from the site library':'اختر صورًا مرفوعة من مكتبة الموقع، لا من مكتبة فندق آخر.',
+  'This image position accepts one image':'هذا الموضع يقبل صورة واحدة فقط. استبدل الصورة الحالية.',
+  'The site image library has reached its 200-image storage limit':'بلغت مكتبة الموقع حد تخزين ٢٠٠ صورة. راجع مسؤول التخزين.',
   'Image processing is busy. Please try again shortly.':'معالجة الصور مشغولة حاليًا. انتظر قليلًا ثم حاول مجددًا.',
   'Image must be no larger than 5 MB':'يجب أن تكون الصورة غير فارغة وألا يتجاوز حجمها ٥ ميغابايت.',
   'Upload a valid non-animated JPEG, PNG or WebP image (up to 20 megapixels)':'ارفع صورة سليمة غير متحركة بصيغة JPEG أو PNG أو WebP، لا تتجاوز ٢٠ ميغابكسل.',
@@ -29,6 +44,7 @@ const arabic: Record<string, string> = {
   'Cancellation reconciliation requires a cancelled booking': 'مراجعة سياسة الإلغاء متاحة لحجز ملغى فقط.',
   'Payment not found': 'لم يتم العثور على الدفعة.',
   'Refund not found': 'لم يتم العثور على الاسترداد.',
+  'Original-payment refund blocked after cancellation rejection; unknown funding requires reconciliation': 'رُفض طلب الإلغاء؛ لا يمكن استرداد الدفعة الأصلية. إذا كانت دفعة التمويل غير محددة، يجب مراجعة السجل المالي أولًا.',
   'Idempotency key already used for another refund': 'مرجع المحاولة مرتبط باسترداد مختلف. راجع السجل قبل المحاولة مجددًا.',
   'Only paid payments can be refunded': 'الاسترداد متاح لدفعة ناجحة لم تُسترد بالكامل فقط.',
   'Refund amount exceeds unreserved payment balance': 'مبلغ الاسترداد يتجاوز رصيد الدفعة بعد الاستردادات والمبالغ المحجوزة.',
@@ -107,7 +123,7 @@ export function localizeError(message: string, language: string): string {
   if (/server could not be reached|Failed to fetch/i.test(message)) return "تعذر الاتصال بالخادم. تحقق من الاتصال؛ وإذا بدأت الدفع، تحقق من حالته قبل الدفع مرة أخرى.";
   if (/already exists|duplicate|conflict/i.test(message)) return "هذه البيانات مستخدمة أو تتعارض مع سجل موجود. تحقق منها وحاول مجددًا.";
   if (/Too small|Too big|Invalid input|Invalid string|Invalid format|expected|: /.test(message)) {
-    if (/password/i.test(message)) return "تحقق من كلمة المرور: كلمة المرور الجديدة يجب أن تتكون من ١٦ إلى ٢٠٠ حرف.";
+    if (/password/i.test(message)) return /(?:>=|≥|at least|minimum|contain)\s*12\b/i.test(message)?"تحقق من كلمة المرور: كلمة المرور الجديدة يجب أن تتكون من ١٢ إلى ٢٠٠ حرف.":"تحقق من كلمة المرور: كلمة المرور الجديدة يجب أن تتكون من ١٦ إلى ٢٠٠ حرف.";
     if (/maxGuests/.test(message)) return "يجب أن تكون سعة الغرفة عددًا صحيحًا من ١ إلى ٢٠ ضيفًا.";
     if (/slug/.test(message)) return "رابط الفندق يجب أن يحتوي على حروف إنجليزية صغيرة وأرقام وشرطات فقط. تحقق أيضًا من طوله.";
     if (/email/i.test(message)) return "أدخل عنوان بريد إلكتروني صالحًا.";

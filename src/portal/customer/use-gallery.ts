@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { nextPhoto, shouldAdvanceGallery } from "./gallery-state";
 
-export function useGallery(count: number, identity?: string) {
+export const HOTEL_SLIDE_INTERVAL_MS=3000;
+export function useGallery(count: number, identity?: string, intervalMs=HOTEL_SLIDE_INTERVAL_MS) {
   const container = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0),
     [paused, setPaused] = useState(false);
-  const [visible, setVisible] = useState(!document.hidden),
+  const [visible, setVisible] = useState(typeof document==='undefined'||!document.hidden),
     [inView, setInView] = useState(false);
   const [hovering, setHovering] = useState(false),
     [focused, setFocused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(
-    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+    () => typeof matchMedia!=='undefined'&&matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const autoplay = shouldAdvanceGallery({
     count,
@@ -40,15 +41,15 @@ export function useGallery(count: number, identity?: string) {
       preference.removeEventListener("change", motion);
       observer.disconnect();
     };
-  }, []);
+  }, [count>0]);
   useEffect(() => {
     if (!autoplay) return;
     const timer = setTimeout(
       () => setSelected((index) => nextPhoto(index, 1, count)),
-      6000,
+      intervalMs,
     );
     return () => clearTimeout(timer);
-  }, [autoplay, count, selected]);
+  }, [autoplay, count, selected, intervalMs]);
   // Load only the next full photograph; thumbnails remain lazy loaded.
   return {
     container,

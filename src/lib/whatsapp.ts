@@ -15,6 +15,10 @@ export interface ReservationValues {
 
 const configuredNumber = import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined;
 export const whatsappNumber = (configuredNumber || "966509530219").replace(/\D/g, "");
+export const travelWhatsappNumber='905547490137';
+export function travelWhatsappUrl(message:string) {
+  return `https://wa.me/${travelWhatsappNumber}?text=${encodeURIComponent(message)}`;
+}
 
 export function hotelName(hotel: HotelKey, language: Language) {
   const copy = getCopy(language);

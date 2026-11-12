@@ -17,6 +17,7 @@ import {
   field,
 } from "../shared/ui";
 import type { OperationsProps } from "./types";
+import { HotelBookingEmails } from "./HotelBookingEmails";
 type Person = {
   id: string;
   email: string;
@@ -170,16 +171,16 @@ function CredentialReset({ person, token }: { person: Person; token: string }) {
         </Field>
         <Field
           label={t(
-            "كلمة المرور الجديدة للموظف (16 حرفًا فأكثر)",
-            "New staff password (16+ characters)",
-            "Yeni personel parolası (16+ karakter)",
+            "كلمة المرور الجديدة للموظف (12 حرفًا فأكثر)",
+            "New staff password (12+ characters)",
+            "Yeni personel parolası (12+ karakter)",
           )}
         >
           <PasswordInput
             className={field}
             required
             type="password"
-            minLength={16}
+            minLength={12}
             maxLength={200}
             autoComplete="new-password"
             value={value.newPassword}
@@ -300,6 +301,7 @@ export function People(
   }
   return (
     <div className="grid gap-6">
+      {props.kind === "staff" && props.role === "admin" && <HotelBookingEmails {...props} />}
       <Alert>{action.error || list.error}</Alert>
       <Alert success>{action.notice}</Alert>
       {confirm && <Confirmation title={t("تعطيل الحساب؟", "Deactivate account?")} busy={action.busy} onCancel={() => setConfirm(null)} onConfirm={() => void setActive(confirm)}>
@@ -540,9 +542,9 @@ export function Security({
         </Field>}
         <Field
           label={t(
-            "كلمة المرور الجديدة (16 حرفًا فأكثر)",
-            "New password (16+ characters)",
-            "Yeni parola (16+ karakter)",
+            "كلمة المرور الجديدة (12 حرفًا فأكثر)",
+            "New password (12+ characters)",
+            "Yeni parola (12+ karakter)",
           )}
         >
           <PasswordInput
@@ -550,7 +552,7 @@ export function Security({
             required
             type="password"
             autoComplete="new-password"
-            minLength={16}
+            minLength={12}
             maxLength={200}
             value={value.newPassword}
             onChange={(e) =>

@@ -24,6 +24,11 @@ test('encrypted email delivery, retries and single-use booking recovery', async 
   const testIp = () => `2001:db8:${randomBytes(12).toString('hex').match(/.{4}/g)!.join(':')}`;
   const requestIp = testIp(); const throttleIp = testIp(); const verifyIp = testIp();
   const capture = async (email: DeliveryEmail) => { inbox.push(email); };
+  // Serial suites share this disposable DB but use different encryption keys.
+  // Defer other fixtures' queued messages, without deleting or rewriting them.
+  const previousMail = (await pool.query<{ id: string; available_at: Date }>("SELECT id,available_at FROM email_outbox WHERE state='pending'")).rows;
+  const previousIds = previousMail.map(row => row.id);
+  await pool.query("UPDATE email_outbox SET available_at=now()+interval '1 day' WHERE id=ANY($1::uuid[])", [previousIds]);
   try {
     const hotelId = (await pool.query<{ id: string }>(`INSERT INTO hotels (slug,name_ar,name_en,name_tr,city,is_active)
       VALUES ($1,'فندق تجريبي','Email Test Hotel','Test Otel','madinah',true) RETURNING id`, [`email-${randomUUID()}`])).rows[0]!.id;
@@ -41,7 +46,7 @@ test('encrypted email delivery, retries and single-use booking recovery', async 
     const encrypted = (await pool.query<{ encrypted_payload: string }>('SELECT encrypted_payload FROM email_outbox WHERE deduplication_key=$1', [`booking_confirmation:${bookingId}`])).rows[0]!.encrypted_payload;
     assert.ok(!encrypted.includes('Recovery Guest'));
     assert.deepEqual(await deliverPendingEmails(async () => { throw new Error('simulated SMTP failure'); }), { sent: 0, failed: 1 });
-    await pool.query("UPDATE email_outbox SET available_at=now() WHERE state='pending'");
+    await pool.query("UPDATE email_outbox SET available_at=now() WHERE state='pending' AND NOT(id=ANY($1::uuid[]))", [previousIds]);
     assert.equal((await deliverPendingEmails(capture)).sent, 1);
     assert.ok(inbox[0]!.text.includes(bookingId));
     assert.equal((await pool.query('SELECT encrypted_payload FROM email_outbox WHERE state=\'sent\'')).rows[0]!.encrypted_payload, null);
@@ -110,7 +115,7 @@ test('encrypted email delivery, retries and single-use booking recovery', async 
     await queueEmail(pool, { kind: 'support_reply', key: retryKey, recipient: 'guest@example.invalid', subject: 'Retry test', text: 'Test message' });
     for (let i = 0; i < 6; i++) {
       await deliverPendingEmails(async () => { throw new Error('private provider error should not be logged'); });
-      await pool.query("UPDATE email_outbox SET available_at=now() WHERE state='pending'");
+      await pool.query("UPDATE email_outbox SET available_at=now() WHERE state='pending' AND NOT(id=ANY($1::uuid[]))", [previousIds]);
     }
     const failed = (await pool.query<{ id: string }>("SELECT id FROM email_outbox WHERE state='failed' AND last_error_code='DELIVERY_FAILED' AND deduplication_key=$1", [retryKey])).rows[0]!;
     assert.ok(failed);
@@ -164,5 +169,8 @@ test('encrypted email delivery, retries and single-use booking recovery', async 
     await deliverPendingEmails(capture);
     assert.ok(inbox.at(-1)!.subject.includes('Account security update'));
     for (const secret of [credentialPassword, changedPassword, credentialSecret]) assert.equal(inbox.at(-1)!.text.includes(secret), false);
-  } finally { await app.close(); await pool.end(); }
+  } finally {
+    for (const row of previousMail) await pool.query('UPDATE email_outbox SET available_at=$2 WHERE id=$1', [row.id, row.available_at]);
+    await app.close(); await pool.end();
+  }
 });

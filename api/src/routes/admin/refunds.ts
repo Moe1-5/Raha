@@ -5,7 +5,7 @@ import { actor } from '../../http/authentication.js';
 import { parse, uuid } from '../../http/validation.js';
 import { pageFields, pageResult } from '../../pagination.js';
 import { consumePublicRateLimit } from '../../rate-limit.js';
-import { createRefund, changeRefund, customerRefunds } from '../../refunds.js';
+import { createRefund, changeRefund, customerRefunds, cancellationRefundBlock } from '../../refunds.js';
 import { financeSimulationEnabled } from '../../finance-security.js';
 
 const credentials = { adminPassword: z.string().min(1).max(200), adminTotp: z.string().regex(/^\d{6}$/).optional() };
@@ -28,15 +28,18 @@ export function registerRefundRoutes(app: FastifyInstance) {
       FROM payment_attempts p JOIN booking_holds bh ON bh.id=p.hold_id JOIN room_types rt ON rt.id=bh.room_type_id JOIN hotels h ON h.id=rt.hotel_id
       LEFT JOIN bookings b ON b.hold_id=p.hold_id LEFT JOIN checkout_sessions c ON c.id=p.checkout_id
       LEFT JOIN LATERAL(SELECT sum(amount_halalas) FILTER(WHERE status='succeeded') AS succeeded,sum(amount_halalas) FILTER(WHERE status IN ('draft','uncertain')) AS reserved FROM payment_refunds WHERE payment_attempt_id=p.id) r ON true
-      WHERE p.status IN ('paid','refunded') AND ($3::uuid IS NULL OR h.id=$3) ORDER BY p.created_at DESC,p.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, hotelId ?? null]);
+      WHERE p.status IN ('paid','refunded') AND NOT (${cancellationRefundBlock})
+      AND ($3::uuid IS NULL OR h.id=$3) ORDER BY p.created_at DESC,p.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, hotelId ?? null]);
     return pageResult('payments', result.rows, page);
   });
   app.get('/v1/admin/refunds', async request => {
     await actor(request, 'admin');
     const { status, hotelId, ...page } = parse(z.object({ ...pageFields, status: z.enum(['draft','succeeded','uncertain','failed','voided']).optional(), hotelId: uuid.optional() }), request.query);
     const result = await pool.query(`SELECT f.id,f.payment_attempt_id AS "paymentAttemptId",f.amount_halalas AS "amountHalalas",f.reason,f.status,f.execution_mode AS "executionMode",f.reference,
-      f.reconciliation_note AS "reconciliationNote",f.created_at AS "createdAt",p.provider,h.name_ar AS "hotelNameAr",h.name_en AS "hotelNameEn"
+      f.reconciliation_note AS "reconciliationNote",f.created_at AS "createdAt",p.provider,h.name_ar AS "hotelNameAr",h.name_en AS "hotelNameEn",
+      (f.status='draft' AND (${cancellationRefundBlock})) AS "refundBlocked"
       FROM payment_refunds f JOIN payment_attempts p ON p.id=f.payment_attempt_id JOIN booking_holds bh ON bh.id=p.hold_id JOIN room_types rt ON rt.id=bh.room_type_id JOIN hotels h ON h.id=rt.hotel_id
+      LEFT JOIN bookings b ON b.hold_id=p.hold_id
       WHERE ($3::text IS NULL OR f.status=$3) AND ($4::uuid IS NULL OR h.id=$4) ORDER BY f.created_at DESC,f.id DESC LIMIT $1 OFFSET $2`, [page.limit + 1, page.offset, status ?? null, hotelId ?? null]);
     return pageResult('refunds', result.rows, page);
   });

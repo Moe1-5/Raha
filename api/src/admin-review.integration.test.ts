@@ -11,7 +11,7 @@ import { queueBookingNotice } from './notifications.js';
 import { sharedLoginLimit } from './login-limits.js';
 
 test('admin contact search, notification context, revocation and role-specific login limits', async () => {
-  assert.ok(!isProduction && /^\/raha_admin_review_test_[a-f0-9]+$/.test(new URL(databaseUrl()).pathname), 'Use a dedicated admin review test database');
+  assert.ok(!isProduction && /^\/raha_(?:admin_review|remaining)_test_[a-f0-9]+$/.test(new URL(databaseUrl()).pathname), 'Use a dedicated disposable admin review test database');
   process.env.BOOKING_ACCESS_SECRET = 'admin-review-test-secret-at-least-32-characters';
   process.env.EMAIL_OUTBOX_KEY = randomBytes(32).toString('hex');
   process.env.DEV_BROWSER_MOCK = 'true';

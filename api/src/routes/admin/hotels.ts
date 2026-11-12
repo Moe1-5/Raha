@@ -37,6 +37,7 @@ export function registerAdminHotelsRoutes(app: FastifyInstance): void {
     // still never creates inventory or enables booking.
     if (input.isActive === true && input.isPublished === undefined) input.isPublished = true;
     return transaction(async (client) => {
+      await client.query('SELECT id FROM users WHERE id=$1 FOR KEY SHARE', [user.id]);
       if (input.city && !(await client.query('SELECT 1 FROM cities WHERE slug=$1',[input.city])).rowCount) throw new ApiError(400,'Choose a registered city');
       const hotel = (await client.query<{ is_active: boolean; is_published: boolean }>('SELECT is_active,is_published FROM hotels WHERE id=$1 FOR UPDATE', [hotelId])).rows[0];
       if (!hotel) throw new ApiError(404, 'Hotel not found');
@@ -57,6 +58,7 @@ export function registerAdminHotelsRoutes(app: FastifyInstance): void {
     const { hotelId } = parse(z.object({ hotelId: uuid }), request.params);
     const content = parse(hotelContentSchema, request.body);
     return transaction(async client => {
+      await client.query('SELECT id FROM users WHERE id=$1 FOR KEY SHARE', [user.id]);
       await client.query('SELECT id FROM hotels WHERE id=$1 FOR UPDATE',[hotelId]);
       const uploadedIds = content.photos.map(photo=>uploadedImagePattern.exec(photo.src)?.[1]).filter(Boolean);
       if (uploadedIds.length) {

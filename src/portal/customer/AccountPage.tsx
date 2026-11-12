@@ -584,6 +584,7 @@ function Account() {
                           <dd>
                             {sar(detail.data.totalHalalas || 0, language)}
                           </dd>
+                          {!!detail.data.discountHalalas&&<><dt>{t('قبل الخصم','Before discount','İndirim öncesi')}</dt><dd>{sar(detail.data.subtotalHalalas||0,language)}</dd><dt>{t('رمز الخصم','Discount code','İndirim kodu')}</dt><dd>{detail.data.discountCode} · −{sar(detail.data.discountHalalas,language)}</dd></>}
                         </dl>
                         {session && credential !== session.token && (
                           <Button

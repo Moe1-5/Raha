@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { pool, transaction, type Queryable } from './db.js';
 import { stayDates } from './dates.js';
 import { ApiError } from './errors.js';
+import { evaluateDiscount } from './discounts.js';
 
 type Night = { stay_date: string; allotment: number; staff_blocked: number; price_halalas: number };
 type Occupancy = { held: string; booked: string };
@@ -34,7 +35,7 @@ async function night(db: Queryable, roomTypeId: string, date: string, lock = fal
   return result.rows[0];
 }
 
-export async function availability(roomTypeId: string, checkIn: string, checkOut: string, rooms: number) {
+export async function availability(roomTypeId: string, checkIn: string, checkOut: string, rooms: number, discountCode?: string) {
   const dates = stayDates(checkIn, checkOut);
   const room = await roomStatus(pool, roomTypeId);
   if (!room.is_active || !room.hotel_active) throw new ApiError(404, 'Room type not available');
@@ -48,26 +49,29 @@ export async function availability(roomTypeId: string, checkIn: string, checkOut
   const enoughRooms = rows.every((row) => row.available >= rooms);
   const total = rows.reduce((sum, row) => sum + (row.priceHalalas ?? 0) * rooms, 0);
   const available = enoughRooms && total >= 100 && total <= 2_147_483_647;
-  return { roomTypeId, checkIn, checkOut, rooms, available, totalHalalas: available ? total : null, nights: rows };
+  const discount=available?await evaluateDiscount(pool,discountCode,room.hotel_id,total):null;
+  return { roomTypeId, checkIn, checkOut, rooms, available, subtotalHalalas:discount?.subtotalHalalas??null,discountHalalas:discount?.discountHalalas??0,discountCode:discount?.discountCode??null,totalHalalas: discount?.totalHalalas??null, nights: rows };
 }
 
-export async function createHold(input: { roomTypeId: string; checkIn: string; checkOut: string; rooms: number; guests: number; idempotencyKey: string }) {
+export async function createHold(input: { roomTypeId: string; checkIn: string; checkOut: string; rooms: number; guests: number; idempotencyKey: string; discountCode?:string }) {
   const dates = stayDates(input.checkIn, input.checkOut);
   if (input.rooms < 1 || input.rooms > 10 || input.guests < 1 || input.guests > 50) throw new ApiError(400, 'Invalid room or guest count');
   return transaction(async (client) => {
     // Serializes retries of one request, then inventory row locks serialize competing holds.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [input.idempotencyKey]);
     const previous = await client.query<{ id: string; room_type_id: string; check_in: string; check_out: string; room_count: number; guest_count: number; total_halalas: number; expires_at: Date; status: string }>(
-      `SELECT id, room_type_id, check_in::text, check_out::text, room_count, guest_count, total_halalas, expires_at, status
+      `SELECT id, room_type_id, check_in::text, check_out::text, room_count, guest_count, total_halalas, expires_at, status,discount_code
        FROM booking_holds WHERE idempotency_key=$1`, [input.idempotencyKey]);
     if (previous.rows[0]) {
       const hold = previous.rows[0];
-      if (hold.room_type_id !== input.roomTypeId || hold.check_in !== input.checkIn || hold.check_out !== input.checkOut || hold.room_count !== input.rooms || hold.guest_count !== input.guests) throw new ApiError(409, 'Idempotency key already used for another request');
+      if (hold.room_type_id !== input.roomTypeId || hold.check_in !== input.checkIn || hold.check_out !== input.checkOut || hold.room_count !== input.rooms || hold.guest_count !== input.guests || (hold as typeof hold & {discount_code:string|null}).discount_code !== (input.discountCode?.trim().toUpperCase()||null)) throw new ApiError(409, 'Idempotency key already used for another request');
       return { id: hold.id, totalHalalas: hold.total_halalas, expiresAt: hold.expires_at, status: hold.status, reused: true };
     }
     const room = await roomStatus(client, input.roomTypeId);
     if (!room.is_active || !room.hotel_active) throw new ApiError(404, 'Room type not available');
     if (input.guests > input.rooms * room.max_guests) throw new ApiError(400, 'Too many guests for selected rooms');
+    // Lock the code before inventory locks, then revalidate the quote once prices are locked.
+    if(input.discountCode) await client.query('SELECT id FROM discount_codes WHERE code=$1 FOR UPDATE',[input.discountCode.trim().toUpperCase()]);
     const prices: number[] = [];
     for (const date of dates) {
       const inventory = await night(client, input.roomTypeId, date, true);
@@ -79,12 +83,13 @@ export async function createHold(input: { roomTypeId: string; checkIn: string; c
     const total = prices.reduce((sum, price) => sum + price * input.rooms, 0);
     if (!Number.isSafeInteger(total) || total > 2_147_483_647) throw new ApiError(400, 'Stay total exceeds supported range');
     if (total < 100) throw new ApiError(409, 'Online payment requires at least SAR 1.00');
+    const discount=await evaluateDiscount(client,input.discountCode,room.hotel_id,total,true);
     const inserted = await client.query<{ id: string; expires_at: Date }>(
-      `INSERT INTO booking_holds (room_type_id, check_in, check_out, room_count, guest_count, total_halalas, expires_at, idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,now() + interval '15 minutes',$7) RETURNING id,expires_at`,
-      [input.roomTypeId, input.checkIn, input.checkOut, input.rooms, input.guests, total, input.idempotencyKey]);
+      `INSERT INTO booking_holds (room_type_id, check_in, check_out, room_count, guest_count, total_halalas, expires_at, idempotency_key,subtotal_halalas,discount_halalas,discount_code_id,discount_code)
+       VALUES ($1,$2,$3,$4,$5,$6,now() + interval '15 minutes',$7,$8,$9,$10,$11) RETURNING id,expires_at`,
+      [input.roomTypeId, input.checkIn, input.checkOut, input.rooms, input.guests, discount.totalHalalas, input.idempotencyKey,total,discount.discountHalalas,discount.discountId,discount.discountCode]);
     for (let i = 0; i < dates.length; i++) await client.query('INSERT INTO hold_nights (hold_id,stay_date,price_halalas) VALUES ($1,$2,$3)', [inserted.rows[0]!.id, dates[i], prices[i]]);
-    return { id: inserted.rows[0]!.id, totalHalalas: total, expiresAt: inserted.rows[0]!.expires_at, status: 'active', reused: false };
+    return { id: inserted.rows[0]!.id, ...discount, expiresAt: inserted.rows[0]!.expires_at, status: 'active', reused: false };
   });
 }
 

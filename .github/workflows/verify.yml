@@ -1,0 +1,59 @@
+name: Production readiness checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.7-alpine
+        env:
+          POSTGRES_USER: raha_test
+          POSTGRES_PASSWORD: ci-disposable-only
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U raha_test -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.21'
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: api
+      - name: Frontend and tooling checks
+        run: |
+          bun test tests
+          node --test scripts/renew-demo.test.mjs
+          bun run build:release
+      - name: API unit checks and compiled build
+        working-directory: api
+        env:
+          DATABASE_URL: postgres://raha_test:ci-disposable-only@127.0.0.1:5432/postgres
+        run: |
+          bun run typecheck
+          bun run test
+          bun run build
+      - name: Disposable database regression, dense demo isolation and production-mode smoke
+        working-directory: api
+        env:
+          TEST_DATABASE_ADMIN_URL: postgres://raha_test:ci-disposable-only@127.0.0.1:5432/postgres
+          NODE_ENV: development
+        run: bun run test:local-discount-media --core --regression --demo --production-smoke
+      - name: Build non-root production API image
+        run: docker build -t raha-api:verified ./api
+      - name: Check production image native image processor
+        run: docker run --rm --entrypoint node raha-api:verified --input-type=module -e "import assert from 'node:assert/strict'; import sharp from 'sharp'; assert.notEqual(process.getuid(),0); await sharp({create:{width:8,height:8,channels:3,background:'#ffffff'}}).webp().toBuffer();"

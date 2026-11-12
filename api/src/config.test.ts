@@ -20,6 +20,7 @@ test('production starts only with safe private configuration and no development 
   assert.throws(() => validateRuntimeConfiguration({ ...env, DEV_FINANCE_SIMULATION: 'true' }), /Finance simulation/);
   assert.throws(() => validateRuntimeConfiguration({ ...env, ENABLE_LIVE_BOOKING: 'true' }), /Moyasar live configuration/);
   assert.throws(() => validateRuntimeConfiguration({ ...env, ALLOWED_ORIGINS: 'http://raha.example' }), /HTTPS/);
+  for (const value of ['*', 'true', '0.0.0.0/0', '::/0']) assert.throws(() => validateRuntimeConfiguration({ ...env, TRUSTED_PROXY_ADDRESSES: value }), /arbitrary reverse proxies/);
 });
 
 test('invalid ports and non-origin browser allowlist entries are rejected', () => {

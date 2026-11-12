@@ -39,7 +39,7 @@ export async function staffStays(userId: string, hotelId: string, date: string, 
 export async function adminBookingDetail(bookingId: string) {
   const booking = await pool.query(`SELECT b.id,b.status,b.guest_name AS "guestName",b.guest_email AS "guestEmail",
     b.guest_phone AS "guestPhone",b.check_in::text AS "checkIn",b.check_out::text AS "checkOut",
-    b.room_count AS rooms,b.guest_count AS guests,b.total_halalas AS "totalHalalas",b.created_at AS "createdAt",
+    b.room_count AS rooms,b.guest_count AS guests,b.total_halalas AS "totalHalalas",b.subtotal_halalas AS "subtotalHalalas",b.discount_halalas AS "discountHalalas",b.discount_code AS "discountCode",b.created_at AS "createdAt",
     b.customer_id AS "customerId",h.id AS "hotelId",h.name_en AS "hotelName",r.id AS "roomTypeId",r.name_en AS "roomTypeName"
     FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id WHERE b.id=$1`, [bookingId]);
   if (!booking.rows[0]) throw new ApiError(404, 'Booking not found');

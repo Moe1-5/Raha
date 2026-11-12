@@ -18,7 +18,7 @@ export function registerAdminStaffRoutes(app: FastifyInstance): void {
     const accountLimit = await consumePublicRateLimit('credential_reauth', user.id, 10, 15 * 60);
     if (!accountLimit.allowed) return reply.header('Retry-After', String(accountLimit.retryAfterSeconds)).code(429).send({ error: 'Too many credential changes. Please try again later.' });
     const { staffId } = parse(z.object({ staffId: uuid }), request.params);
-    const input = parse(z.object({ adminPassword: z.string().min(1).max(200), adminTotp: z.string().regex(/^\d{6}$/).optional(), newPassword: z.string().min(16).max(200), resetTotp: z.boolean().default(false), note: z.string().trim().min(5).max(2000) }).strict(), request.body);
+    const input = parse(z.object({ adminPassword: z.string().min(1).max(200), adminTotp: z.string().regex(/^\d{6}$/).optional(), newPassword: z.string().min(12, 'Team password must contain 12 to 200 characters').max(200, 'Team password must contain 12 to 200 characters'), resetTotp: z.boolean().default(false), note: z.string().trim().min(5).max(2000) }).strict(), request.body);
     reply.header('Cache-Control', 'no-store');
     return resetStaffCredentials({ ...input, adminId: user.id, staffId });
   });

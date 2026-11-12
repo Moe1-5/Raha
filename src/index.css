@@ -94,6 +94,9 @@
   mask-image: linear-gradient(to top, #000, transparent 82%);
 }
 
+.hero-actions > a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.hero-actions > a > svg { flex-shrink: 0; }
+
 @media (max-width: 359px) {
   .section-title {
     font-size: 1.75rem;

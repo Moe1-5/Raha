@@ -10,6 +10,20 @@ export const refundColumns = `id,payment_attempt_id AS "paymentAttemptId",amount
 type Payment = { id: string; hold_id: string; provider: string; status: string; amount_halalas: number };
 type Booking = { id: string; funding_payment_attempt_id: string | null; total_halalas: number };
 
+// Pending/withdrawn requests do not undo the last actual decision. This same
+// predicate is used in paginated lists and after acquiring the booking lock.
+export const cancellationRefundBlock = `coalesce((SELECT cr.status='declined' FROM cancellation_requests cr
+  WHERE cr.booking_id=b.id AND cr.status IN ('approved','declined')
+  ORDER BY cr.decided_at DESC,cr.id DESC LIMIT 1),false)
+  AND (b.funding_payment_attempt_id IS NULL OR b.funding_payment_attempt_id=p.id)`;
+
+async function requireRefundAllowed(client: PoolClient, booking: Booking | undefined, payment: Payment) {
+  if (!booking) return;
+  const result = await client.query<{ blocked: boolean }>(`SELECT (${cancellationRefundBlock}) AS blocked
+    FROM bookings b JOIN payment_attempts p ON p.id=$2 WHERE b.id=$1`, [booking.id, payment.id]);
+  if (result.rows[0]?.blocked) throw new ApiError(409, 'Original-payment refund blocked after cancellation rejection; unknown funding requires reconciliation');
+}
+
 export async function refundTotals(client: Pick<PoolClient, 'query'>, payment: Pick<Payment, 'id' | 'status' | 'amount_halalas'>) {
   const totals = (await client.query<{ succeeded: string; reserved: string }>(`SELECT
     coalesce(sum(amount_halalas) FILTER(WHERE status='succeeded'),0)::text AS succeeded,
@@ -41,6 +55,7 @@ export async function createRefund(input: FinanceCredentials & { paymentAttemptI
       return { ...previous, reused: true };
     }
     if (payment.status !== 'paid') throw new ApiError(409, 'Only paid payments can be refunded');
+    await requireRefundAllowed(client, booking, payment);
     const totals = await refundTotals(client, payment);
     if (input.amountHalalas > totals.refundableHalalas) throw new ApiError(409, 'Refund amount exceeds unreserved payment balance');
     // Extra/duplicate payments must not subtract funds from the original booking.
@@ -61,7 +76,7 @@ export async function changeRefund(input: FinanceCredentials & { refundId: strin
     await financeReauth(client, input);
     const ref = (await client.query<{ payment_attempt_id: string }>('SELECT payment_attempt_id FROM payment_refunds WHERE id=$1', [input.refundId])).rows[0];
     if (!ref) throw new ApiError(404, 'Refund not found');
-    const { payment } = await lockPayment(client, ref.payment_attempt_id);
+    const { payment, booking } = await lockPayment(client, ref.payment_attempt_id);
     const row = (await client.query(`SELECT ${refundColumns},execution_outcome,reconciliation_outcome FROM payment_refunds WHERE id=$1 FOR UPDATE`, [input.refundId])).rows[0]!;
     if (input.action === 'void') {
       if (row.status === 'voided') return { id: row.id, status: row.status, reused: true };
@@ -76,6 +91,7 @@ export async function changeRefund(input: FinanceCredentials & { refundId: strin
           throw new ApiError(409, 'Refund has already been executed or voided');
         }
         if (payment.status !== 'paid') throw new ApiError(409, 'Only paid payments can be refunded');
+        await requireRefundAllowed(client, booking, payment);
         await client.query(`UPDATE payment_refunds SET status=$2,execution_mode='simulation',execution_outcome=$2,reference=$3,updated_by=$4,updated_at=clock_timestamp() WHERE id=$1`, [row.id, input.outcome, reference, input.adminId]);
       } else {
         if (input.reference !== reference || row.reference !== reference) throw new ApiError(409, 'Simulation reference does not match refund');

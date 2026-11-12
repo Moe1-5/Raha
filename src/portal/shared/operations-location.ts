@@ -1,5 +1,5 @@
 /** Navigation state only: never persist credentials, guest details or form content. */
-const adminTabs=['overview','catalog','inventory','bookings','support','staff','customers','finance','notifications','audit','security'];
+const adminTabs=['overview','catalog','inventory','bookings','support','staff','customers','finance','notifications','audit','security','discounts','media','demo'];
 const staffTabs=['overview','inventory','security'];
 export const financeTabs=['exceptions','settlements','refunds','payouts'] as const;
 export type FinanceTab=typeof financeTabs[number];

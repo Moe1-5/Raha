@@ -10,8 +10,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",
+    "build:release": "node scripts/build-release.mjs",
+    "test": "bun test tests",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.app.json --pretty false"
+    "typecheck": "tsc --noEmit -p tsconfig.app.json --pretty false",
+    "demo:catalogue": "bun scripts/export-demo-catalogue.ts"
   },
   "dependencies": {
     "lucide-react": "0.468.0",

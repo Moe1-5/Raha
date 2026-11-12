@@ -28,6 +28,10 @@ import { SupportInbox } from "./operations/SupportInbox";
 import { People, Security } from "./operations/People";
 import { Finance } from "./operations/Finance";
 import { Logs } from "./operations/Logs";
+import { Discounts } from './operations/Discounts';
+import { SiteMedia } from './operations/SiteMedia';
+import { DemoTesting } from './operations/DemoTesting';
+import { DemoSeedShortcut } from './operations/DemoSeedShortcut';
 import { operationsLocation, saveOperationsLocation } from './shared/operations-location';
 
 export function OperationsPage({ role }: { role: Role }) {
@@ -55,6 +59,7 @@ function Operations({ role }: { role: Role }) {
           title: t("نظرة عامة", "Overview", "Genel bakış"),
           icon: LayoutDashboard,
         },
+        ...(import.meta.env.VITE_DEMO_ENV==='true'?[{id:'demo',title:t('بيانات الاختبار (Seeding)','Demo data / Seeding'),icon:LayoutDashboard}]:[]),
         {
           id: "catalog",
           title: t("الفنادق والغرف", "Hotels & rooms", "Oteller ve odalar"),
@@ -113,6 +118,8 @@ function Operations({ role }: { role: Role }) {
           title: t("أمان الحساب", "Account security", "Hesap güvenliği"),
           icon: ShieldCheck,
         },
+        {id:'discounts',title:t('رموز الخصم','Discount codes'),icon:CreditCard},
+        {id:'media',title:t('صور الموقع والعروض','Site images & offers'),icon:Hotel},
       ]
     : [
         {
@@ -206,6 +213,13 @@ function Operations({ role }: { role: Role }) {
     }
   }
   const active = tabs.find((item) => item.id === tab) || tabs[0];
+  function openTab(id: string) {
+    setTab(id);
+    saveOperationsLocation(admin, { tab: id });
+    setMenu(false);
+    action.setError('');
+    window.scrollTo({ top: 0 });
+  }
   useEffect(()=>{saveOperationsLocation(admin,{tab,hotelId});},[admin,tab,hotelId]);
   const description = admin
     ? t(
@@ -253,7 +267,8 @@ function Operations({ role }: { role: Role }) {
                 : t("عمليات الفندق", "Hotel operations", "Otel işlemleri")}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <DemoSeedShortcut admin={admin} demo={import.meta.env.VITE_DEMO_ENV==='true'} onOpen={()=>openTab('demo')} />
             <Languages />
             <button
               type="button"
@@ -292,13 +307,7 @@ function Operations({ role }: { role: Role }) {
                 type="button"
                 key={item.id}
                 aria-current={tab === item.id ? "page" : undefined}
-                onClick={() => {
-                  setTab(item.id);
-                  saveOperationsLocation(admin,{tab:item.id});
-                  setMenu(false);
-                  action.setError("");
-                  window.scrollTo({ top: 0 });
-                }}
+                onClick={() => openTab(item.id)}
                 className={`flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-start text-sm font-bold ${tab === item.id ? "bg-teal text-white" : "text-coffee/65 hover:bg-fawn-soft"}`}
               >
                 <item.icon size={18} className="shrink-0" />
@@ -372,6 +381,9 @@ function Operations({ role }: { role: Role }) {
           )}
           {tab === "overview" && <Overview key={hotelId} {...props} />}
           {tab === "catalog" && admin && <Catalog {...props} />}
+          {tab==='discounts'&&admin&&<Discounts {...props}/>}
+          {tab==='media'&&admin&&<SiteMedia token={props.token}/>}
+          {tab==='demo'&&admin&&import.meta.env.VITE_DEMO_ENV==='true'&&<DemoTesting token={props.token}/>}
           {tab === "inventory" && <Inventory key={hotelId} {...props} />}
           {tab === "bookings" && admin && <Bookings key={hotelId} {...props} />}
           {tab === "support" && admin && <SupportInbox {...props} />}

@@ -1,5 +1,9 @@
 # Rihlat Al Raha
 
+Current release status and remaining launch gates:
+[Production readiness — October 18](PRODUCTION_READINESS.md). The full reservation
+release is not approved/deployed; the existing marketing site stays independent.
+
 Mobile-first hotel marketing and reservation-request website built with React, TypeScript, Vite, Tailwind CSS, Lucide, and React Icons.
 
 The new local-only three-role reservation system lives in this worktree too. See [RESERVATION_SYSTEM.md](RESERVATION_SYSTEM.md) for the customer `/book`, Raha `/admin`, hotel `/staff`, API, demo setup, and live-launch gates. It is **not deployed**; online booking remains disabled on the published marketing site.
@@ -37,7 +41,7 @@ bun run preview
 
 Import this directory as a Vercel project. Vercel will use the included `vercel.json` configuration:
 
-- Build command: `pnpm build`
+- Build command: `pnpm build:release` (rejects accidental demo/transient API builds)
 - Output directory: `dist`
 - Framework: Vite
 

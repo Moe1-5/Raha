@@ -40,7 +40,7 @@ type Log = {
   hotelNameAr?: string | null;
   hotelNameEn?: string | null;
 };
-const descriptions: Record<string, [string, string]> = {
+const descriptions: Record<string, [string, string, string?]> = {
   'city.create':['إضافة مدينة جديدة','City added'],
   'hotel.image_upload':['رفع صورة للفندق','Hotel image uploaded'],
   'refund.drafted': ['حجز مبلغ لمسودة استرداد', 'Refund amount reserved in draft'],
@@ -52,6 +52,9 @@ const descriptions: Record<string, [string, string]> = {
   'refund.void': ['إلغاء مسودة استرداد وتحرير مبلغها', 'Refund draft voided and reservation released'],
   'refund.reconcile': ['مراجعة نتيجة محاكاة غير مؤكدة', 'Uncertain simulation reconciled'],
   booking_confirmation: ["تأكيد الحجز", "Booking confirmation"],
+  hotel_booking_confirmation: ["تأكيد الحجز للفندق", "Hotel booking confirmation", "Otel rezervasyon onayı"],
+  hotel_arrival_reminder: ["تذكير الفندق قبل الوصول بيوم", "Hotel reminder the day before arrival", "Otele varıştan bir gün önce hatırlatma"],
+  hotel_booking_cancelled: ["إشعار الفندق بإلغاء الحجز", "Hotel booking cancellation", "Otel rezervasyon iptali"],
   account_security: ['رمز استعادة كلمة المرور أو تحديث أمان الحساب', 'Password recovery code or account security update'],
   'customer.profile': ['تعديل بيانات حساب العميل', 'Customer profile updated'],
   'customer.password_reset': ['استعادة كلمة مرور العميل', 'Customer password recovered'],
@@ -190,7 +193,7 @@ export function Logs({
                     {item.supportThreadId && <><dt>{t("مرجع محادثة الدعم", "Support conversation reference")}</dt><dd className="break-all" dir="ltr">{item.supportThreadId}</dd></>}
                     <dt>{t("محاولات الإرسال", "Delivery attempts")}</dt><dd>{item.attempts ?? 0}</dd>
                     {[["availableAt",t("موعد المحاولة", "Scheduled attempt")],["sentAt",t("وقت قبول خدمة البريد", "Accepted by mail service")],["expiresAt",t("انتهاء الصلاحية", "Expires")]].map(([key,label]) => <div className="contents" key={key}><dt>{label}</dt><dd>{item[key as keyof Log] ? new Date(String(item[key as keyof Log])).toLocaleString(language,{timeZone:"Asia/Riyadh"}) : t("غير محدد", "Not set")}</dd></div>)}
-                    <dt>{t("آخر خطأ في الإرسال", "Last delivery error")}</dt><dd>{({ EXPIRED: t("انتهت صلاحية الرسالة", "Message expired"), RETRY_LIMIT: t("استُنفدت محاولات الإرسال", "Delivery attempts exhausted"), DELIVERY_FAILED: t("تعذر الإرسال عبر خدمة البريد", "Mail service delivery failed"), ACCOUNT_DISABLED: t("تم تعطيل حساب المستلم", "Recipient account disabled") } as Record<string,string>)[item.lastErrorCode || ""] || (item.lastErrorCode ? t("تعذر الإرسال", "Delivery error") : t("لا يوجد", "None"))}</dd>
+                    <dt>{t("آخر خطأ في الإرسال", "Last delivery error")}</dt><dd>{({ SUPPRESSED: t("تم منع الإرسال لأن الإشعار لم يعد مؤهلًا وفق الإعدادات الحالية أو حالة الحجز. لم تُرسل رسالة.", "Delivery was suppressed because the notification is no longer eligible under the current settings or booking state. No email was sent.", "Bildirim, mevcut ayarlar veya rezervasyon durumu nedeniyle artık uygun olmadığından gönderilmedi. E-posta gönderilmedi."), EXPIRED: t("انتهت صلاحية الرسالة", "Message expired"), RETRY_LIMIT: t("استُنفدت محاولات الإرسال", "Delivery attempts exhausted"), DELIVERY_FAILED: t("تعذر الإرسال عبر خدمة البريد", "Mail service delivery failed"), ACCOUNT_DISABLED: t("تم تعطيل حساب المستلم", "Recipient account disabled") } as Record<string,string>)[item.lastErrorCode || ""] || (item.lastErrorCode ? t("تعذر الإرسال", "Delivery error") : t("لا يوجد", "None"))}</dd>
                   </>}
                 </dl>
                 {kind === "notifications" && <p className="mt-4 text-xs leading-7 text-coffee/60">{t("هذا إشعار بريد صادر، وليس رسالة واردة للإدارة. محتوى البريد ورموز التحقق لا تظهر هنا. راجع الحجز في الحجوزات، أو المحادثة في خدمة العملاء. إعادة المحاولة متاحة للرسائل الفاشلة ذات المحتوى المتاح والصلاحية السارية فقط.", "This is outgoing email, not an admin inbox message. Email bodies and verification codes are hidden here. Review the booking under Reservations or the conversation under Customer support. Only failed, unexpired messages with retained content can be retried.")}</p>}

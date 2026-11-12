@@ -1,5 +1,13 @@
 # Backend operations and launch checklist
 
+See [hotel booking email setup](BOOKING_EMAILS.md) for independent email-only hotel contacts, arrival reminder timing and the company Gmail configuration. See [the Saudi launch review](../SAUDI_LAUNCH_REVIEW.md) for policy, tax, licensing and payment-provider onboarding gaps checked on 1 November 2026. Neither document establishes regulatory or merchant approval.
+
+See [the October 18 readiness audit](../PRODUCTION_READINESS.md) for current
+feature verification and launch blockers. This checklist is not a deployment
+approval. Database **and uploaded image files** require persistent storage,
+coordinated backups and a tested restore. The new read-only preflight is
+`node dist/cli/production-readiness.js`; it cannot verify external operations.
+
 Local implementation and container/database checks passed on 2026-10-03. No backend deployment or real charging has occurred. Code-work approval is not approval to enable live payments.
 
 ## External prerequisites

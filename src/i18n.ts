@@ -19,7 +19,6 @@ export const translations = {
     navOffers: "العروض",
     navAbout: "من نحن",
     navContact: "تواصل",
-    campaignKicker: "عرض اليوم الوطني",
     heroEyebrow: "ضيافة منظمة في مكة المكرمة",
     heroTitle: "راحتك تبدأ من أول حجز.",
     heroBody:
@@ -29,8 +28,6 @@ export const translations = {
     service24: "خدمة 24 ساعة",
     freeWifi: "إنترنت مجاني",
     fastRequest: "طلب سريع",
-    limitedOffer: "لفترة محدودة",
-    septemberOffer: "عرض سبتمبر الخير",
     stayEyebrow: "إقامتك في مكة",
     stayTitle: "فنادق نرشحها لرحلتك",
     stayBody:
@@ -54,14 +51,6 @@ export const translations = {
     restaurant: "مطعم",
     chooseHotel: "عرض الفندق والغرف",
     viewMap: "عرض الخريطة",
-    offerEyebrow: "عرض موسمي محدود",
-    offerTitle: "عزنا بطبعنا، وعروضنا بعزكم.",
-    offerBody:
-      "إقامة مجددة مع إفطار وخدمة 24 ساعة بسعر خاص لفترة محدودة خلال سبتمبر.",
-    renovatedStay: "إقامة مجددة",
-    breakfastIncluded: "إفطار مشمول",
-    supportAnytime: "فريق متاح 24 ساعة",
-    getOffer: "اطلب العرض",
     aboutEyebrow: "عن رحلة الراحة",
     aboutTitle: "تنظيم واضح، ضيافة موثوقة، وراحة من البداية.",
     aboutBody:
@@ -109,7 +98,6 @@ export const translations = {
     navOffers: "Offers",
     navAbout: "About",
     navContact: "Contact",
-    campaignKicker: "National Day offer",
     heroEyebrow: "Organized hospitality in Makkah",
     heroTitle: "Comfort begins with your first reservation.",
     heroBody:
@@ -119,8 +107,6 @@ export const translations = {
     service24: "24-hour service",
     freeWifi: "Free Wi-Fi",
     fastRequest: "Quick request",
-    limitedOffer: "Limited time",
-    septemberOffer: "September special",
     stayEyebrow: "Your stay in Makkah",
     stayTitle: "Hotels selected for your journey",
     stayBody:
@@ -144,14 +130,6 @@ export const translations = {
     restaurant: "Restaurant",
     chooseHotel: "View hotel & rooms",
     viewMap: "View map",
-    offerEyebrow: "Limited seasonal offer",
-    offerTitle: "A special stay for a special occasion.",
-    offerBody:
-      "Renovated accommodation, breakfast, and 24-hour service at a limited September rate.",
-    renovatedStay: "Renovated stay",
-    breakfastIncluded: "Breakfast included",
-    supportAnytime: "24-hour support",
-    getOffer: "Request the offer",
     aboutEyebrow: "About Rihlat Al Raha",
     aboutTitle:
       "Clear organization, trusted hospitality, comfort from the start.",
@@ -205,7 +183,6 @@ export const translations = {
     navOffers: "Kampanyalar",
     navAbout: "Hakkımızda",
     navContact: "İletişim",
-    campaignKicker: "Milli Gün kampanyası",
     heroEyebrow: "Mekke ve Medine'de düzenli konaklama",
     heroTitle: "Konforunuz ilk rezervasyonla başlar.",
     heroBody:
@@ -215,8 +192,6 @@ export const translations = {
     service24: "24 saat hizmet",
     freeWifi: "Ücretsiz Wi-Fi",
     fastRequest: "Hızlı talep",
-    limitedOffer: "Sınırlı süre",
-    septemberOffer: "Eylül ayı özel fiyatı",
     stayEyebrow: "Mekke ve Medine'deki konaklamanız",
     stayTitle: "Yolculuğunuz için seçili oteller",
     stayBody:
@@ -240,14 +215,6 @@ export const translations = {
     restaurant: "Restoran",
     chooseHotel: "Otel ve odaları görüntüle",
     viewMap: "Haritada gör",
-    offerEyebrow: "Sınırlı dönem kampanyası",
-    offerTitle: "Özel bir dönem için özel konaklama.",
-    offerBody:
-      "Yenilenmiş konaklama, kahvaltı ve 24 saat hizmet Eylül'e özel sınırlı fiyatla.",
-    renovatedStay: "Yenilenmiş konaklama",
-    breakfastIncluded: "Kahvaltı dahil",
-    supportAnytime: "24 saat destek",
-    getOffer: "Kampanyayı iste",
     aboutEyebrow: "Rihlat Al Raha hakkında",
     aboutTitle:
       "Düzenli hizmet, güvenilir konaklama, ilk andan itibaren rahatlık.",

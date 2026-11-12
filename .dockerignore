@@ -2,6 +2,7 @@
 .openai
 .agents
 .codex
+.demo
 **/node_modules
 **/uploads
 **/dist

@@ -8,6 +8,9 @@ export type Checkout = {
   id: string;
   clientToken: string;
   amountHalalas: number;
+  subtotalHalalas?:number;
+  discountHalalas?:number;
+  discountCode?:string|null;
   currency: string;
   expiresAt: string;
   mode: string;
@@ -154,6 +157,7 @@ export function PaymentPanel({
       action={<CreditCard className="text-olive" />}
     >
       <Alert>{error}</Alert>
+      {!!checkout.discountHalalas&&<p className="mb-4 text-sm text-teal">{t('قبل الخصم','Before discount','İndirim öncesi')}: {sar(checkout.subtotalHalalas||0,language)} · {checkout.discountCode}: −{sar(checkout.discountHalalas,language)}</p>}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <strong className="text-3xl text-teal">
           {sar(checkout.amountHalalas, language)}
