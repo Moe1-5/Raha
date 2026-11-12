@@ -15,6 +15,8 @@ export type Checkout = {
   expiresAt: string;
   mode: string;
   publishableKey?: string;
+  whatsappNumber?: string;
+  whatsappQuote?: string;
 };
 export type Confirmation = {
   status: string;

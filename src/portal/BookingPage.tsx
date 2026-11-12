@@ -106,6 +106,7 @@ function BookingFlow() {
   const [checkout, setCheckout] = useState<Checkout | null>(null),
     [result, setResult] = useState<Confirmation | null>(null),
     [accepted, setAccepted] = useState(false);
+  const whatsapp = checkout ? checkout.mode === "whatsapp" : config.data?.mode === "whatsapp";
   const [resume, setResume] = useState<{
     id: string;
     token: string | null;
@@ -339,6 +340,16 @@ function BookingFlow() {
         idempotencyKey: current.checkoutKey,
         body: { holdId: current.holdId, ...guest },
       });
+      if (response.mode === "whatsapp") {
+        response.whatsappQuote = [
+          t("أرغب في متابعة عرض الحجز التالي.", "I'd like to proceed with this reservation quote.", "Bu rezervasyon teklifiyle devam etmek istiyorum."),
+          `${t("المرجع", "Reference", "Referans")}: ${response.id}`,
+          [hotel && name(hotel), room && name(room)].filter(Boolean).join(" · "),
+          `${search.checkIn} → ${search.checkOut}`,
+          `${t("الغرف / الضيوف", "Rooms / guests", "Oda / misafir")}: ${search.rooms} / ${search.guests}`,
+          `${t("الإجمالي المعروض", "Quoted total", "Teklif toplamı")}: ${sar(response.amountHalalas, language)}`,
+        ].join("\n");
+      }
       sessionStorage.setItem(
         `raha-checkout:${response.id}`,
         response.clientToken,
@@ -351,7 +362,7 @@ function BookingFlow() {
   const stages = [
     t("الإقامة", "Your stay", "Konaklama"),
     t("بيانات الضيف", "Guest details", "Misafir bilgileri"),
-    t("الدفع", "Payment", "Ödeme"),
+    whatsapp ? t("واتساب", "WhatsApp", "WhatsApp") : t("الدفع", "Payment", "Ödeme"),
   ];
   const FlowHeading = checkoutPage ? "h1" : "h2";
   if (
@@ -618,6 +629,27 @@ function BookingFlow() {
                   "Kontrolden sonra yeni arama",
                 )}
               </Button>
+            </div>
+          </Panel>
+        ) : checkout?.mode === "whatsapp" ? (
+          <Panel className="mx-auto max-w-3xl" title={t("تم حفظ طلب الحجز", "Reservation request saved", "Rezervasyon talebi kaydedildi")}>
+            <p className="mb-4 leading-8">
+              {t("أرسل العرض عبر واتساب للاتفاق على الدفع والتأكيد. الغرفة خاضعة للتوفر حتى يؤكد فريقنا الحجز.",
+                "Send your quote on WhatsApp to arrange payment and confirmation. The room is subject to availability until our team confirms.",
+                "Ödeme ve onay için teklifinizi WhatsApp üzerinden gönderin. Ekibimiz onaylayana kadar oda müsaitliğe tabidir.")}
+            </p>
+            <p className="mb-5 break-all rounded-xl bg-porcelain p-4 font-mono text-sm" dir="ltr">{checkout.id}</p>
+            <div className="flex flex-wrap gap-3">
+              {checkout.whatsappNumber && checkout.whatsappQuote && (
+                <a className="portal-button portal-button-primary" target="_blank" rel="noreferrer"
+                  href={`https://wa.me/${checkout.whatsappNumber.replace(/^\+/, "")}?text=${encodeURIComponent(checkout.whatsappQuote)}`}>
+                  <SiWhatsapp size={18} /> {t("إرسال العرض عبر واتساب", "Send quote on WhatsApp", "Teklifi WhatsApp'tan gönder")}
+                </a>
+              )}
+              <Button variant="secondary" busy={action.busy} onClick={() => void checkPayment()}>
+                {t("تحقق من حالة الحجز", "Check reservation status", "Rezervasyon durumunu kontrol et")}
+              </Button>
+              <a className="portal-link" href="/book" onClick={clearCheckout}>{t("بحث جديد", "Start a new search", "Yeni arama")}</a>
             </div>
           </Panel>
         ) : resume ? (
@@ -1022,7 +1054,11 @@ function BookingFlow() {
                             className="mt-2 h-5 w-5 shrink-0 accent-teal"
                           />
                           <span>
-                            {t(
+                            {whatsapp ? t(
+                              "أفهم أنني أرسل طلب حجز وسأرتب الدفع عبر واتساب. يخضع الحجز للتوفر حتى تأكيده.",
+                              "I am requesting a reservation and will arrange payment on WhatsApp. The stay is subject to availability until confirmed.",
+                              "Rezervasyon talebi gönderiyorum ve ödemeyi WhatsApp üzerinden düzenleyeceğim. Konaklama onaya kadar müsaitliğe tabidir.",
+                            ) : t(
                               "أفهم أنني أدفع قيمة الإقامة كاملة، وبعد الدفع لا يمكن الإلغاء ذاتيًا، بل يجب التواصل مع الإدارة.",
                               "I understand that I pay the full stay amount. After payment, cancellation is not self-service; I must contact support.",
                               "Konaklamanın tamamını öderim. Ödeme sonrası iptal için destekle iletişime geçmeliyim.",
@@ -1041,7 +1077,7 @@ function BookingFlow() {
                             config.data.mode === "unconfigured"
                           }
                         >
-                          {t(
+                          {whatsapp ? t("حفظ عرض الحجز", "Save reservation quote", "Rezervasyon teklifini kaydet") : t(
                             "متابعة إلى الدفع",
                             "Continue to payment",
                             "Ödemeye devam et",
@@ -1067,7 +1103,7 @@ function BookingFlow() {
                     </form>
                   </Panel>
                 )}
-                {step === 2 && checkout && (
+                {step === 2 && checkout && !whatsapp && (
                   <PaymentPanel
                     checkout={checkout}
                     onResult={received}
@@ -1153,7 +1189,7 @@ function BookingFlow() {
                 <div className="flex items-start gap-3 rounded-3xl bg-teal p-5 text-white">
                   <ShieldCheck size={24} className="mt-1 shrink-0 text-fawn" />
                   <p className="text-sm leading-8">
-                    {t(
+                    {whatsapp ? t("أسعار من الإدارة. فريقنا يتابع التأكيد عبر واتساب.", "Admin-managed rates. Our team follows up on WhatsApp.", "Güncel fiyatlar. Ekibimiz WhatsApp üzerinden yardımcı olur.") : t(
                       "أسعار من الإدارة. دفع آمن. دعم بشري عندما تحتاجه.",
                       "Admin-managed rates. Secure checkout. A real team when you need support.",
                       "Güncel fiyatlar. Güvenli ödeme. İhtiyacınız olduğunda gerçek destek.",

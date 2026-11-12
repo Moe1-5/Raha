@@ -25,6 +25,7 @@ import {
 } from "../shared/ui";
 import type { OperationsProps } from "./types";
 import { CancellationReview } from './Cancellations';
+import { WhatsAppReservations } from './WhatsAppReservations';
 type Detail = {
   booking: Booking;
   nights: { date: string; priceHalalas: number }[];
@@ -125,7 +126,7 @@ export function Bookings(props: OperationsProps) {
     [status, setStatus] = useState(""),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState("");
-  const [view, setView] = useState<'bookings' | 'cancellations'>('bookings');
+  const [view, setView] = useState<'bookings' | 'cancellations' | 'whatsapp'>('bookings');
   const path = admin
     ? `/v1/admin/bookings?${query({ from, to, hotelId: props.hotelId, status, limit: 20, offset })}`
     : props.hotelId
@@ -154,8 +155,13 @@ export function Bookings(props: OperationsProps) {
       {admin && <div className="flex flex-wrap gap-2" aria-label={t('قوائم الحجوزات', 'Reservation views')}>
         <Button variant={view === 'bookings' ? 'primary' : 'secondary'} aria-pressed={view === 'bookings'} onClick={() => setView('bookings')}>{t('الحجوزات', 'Reservations')}</Button>
         <Button variant={view === 'cancellations' ? 'primary' : 'secondary'} aria-pressed={view === 'cancellations'} onClick={() => setView('cancellations')}>{t('طلبات الإلغاء', 'Cancellation requests')}</Button>
+        <Button variant={view === 'whatsapp' ? 'primary' : 'secondary'} aria-pressed={view === 'whatsapp'} onClick={() => setView('whatsapp')}>{t('طلبات واتساب', 'WhatsApp requests')}</Button>
       </div>}
-      {admin && view === 'cancellations' ? <CancellationReview token={props.token} hotelId={props.hotelId} onChanged={list.refresh}
+      {admin && view === 'whatsapp' ? <WhatsAppReservations key={props.hotelId} token={props.token} hotelId={props.hotelId} onConfirmed={id => {
+        setSelected(id);
+        setView('bookings');
+        list.refresh();
+      }} /> : admin && view === 'cancellations' ? <CancellationReview token={props.token} hotelId={props.hotelId} onChanged={list.refresh}
         renderDetail={id => <BookingDetail id={id} token={props.token} />} /> : <>
       <Panel
         title={

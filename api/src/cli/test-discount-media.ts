@@ -21,7 +21,7 @@ try {
   await client.query(`CREATE DATABASE "${name}" TEMPLATE template0 ENCODING 'UTF8'`); created=true;
   url.pathname=`/${name}`;
   const env={...process.env,DATABASE_URL:url.href,NODE_ENV:'development',DEV_BROWSER_MOCK:'true',DEV_FINANCE_SIMULATION:'true',DEV_LOCAL_MAILPIT:'false',DEV_DEMO_PASSWORD_LOGIN:'false',EMAIL_WORKER_ENABLED:'false',MOYASAR_LIVE:'false',ENABLE_LIVE_BOOKING:'false',MOYASAR_SECRET_KEY:'',MOYASAR_PUBLISHABLE_KEY:'',MOYASAR_WEBHOOK_SECRET:'',BOOKING_ACCESS_SECRET:randomBytes(32).toString('hex'),EMAIL_OUTBOX_KEY:randomBytes(32).toString('hex'),ALLOWED_ORIGINS:'http://127.0.0.1:4177'};
-  const suites=['migrate',...(process.argv.includes('--core')?['test:integration']:[]),'test:discount-media',...(process.argv.includes('--regression')?['test:remaining','test:admin-city','test:images','test:shared-login','test:admin-review']:[]),...(process.argv.includes('--demo')?['test:demo']:[])];
+  const suites=['migrate',...(process.argv.includes('--core')?['test:whatsapp','test:integration']:[]),'test:discount-media',...(process.argv.includes('--regression')?['test:remaining','test:admin-city','test:images','test:shared-login','test:admin-review']:[]),...(process.argv.includes('--demo')?['test:demo']:[])];
   for(const suite of suites){const result=spawnSync('bun',['run',suite],{env,encoding:'utf8',maxBuffer:32*1024*1024,shell:false});process.stdout.write((result.stdout||'').split('\n').filter(line=>!/^# \{"level":/.test(line)).join('\n'));process.stderr.write(result.stderr||'');if(result.error)throw result.error;if(result.status!==0)throw new Error(`${suite} failed`);}
   if(process.argv.includes('--production-smoke')) {
     const build=spawnSync('bun',['run','build'],{env,stdio:'inherit',shell:false});

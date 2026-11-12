@@ -23,6 +23,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test src/config.test.ts src/production-readiness.test.ts src/dates.test.ts src/security.test.ts src/operations.test.ts src/routes.test.ts src/hotel-content.test.ts src/local-email.test.ts src/booking-email-content.test.ts",
     "test:booking-emails": "tsx --test --test-concurrency=1 src/hotel-booking-emails.integration.test.ts src/recovery.integration.test.ts src/cancellations.integration.test.ts",
+    "test:whatsapp": "tsx --test src/whatsapp-reservations.integration.test.ts",
     "production:check": "tsx src/cli/production-readiness.ts",
     "production:check:built": "node dist/cli/production-readiness.js",
     "test:remaining": "tsx --test --test-concurrency=1 src/customer-security.integration.test.ts src/hotel-content.integration.test.ts src/cancellations.integration.test.ts src/refunds.integration.test.ts src/payouts.integration.test.ts",

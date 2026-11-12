@@ -36,7 +36,7 @@ export function productionReadiness(env: NodeJS.ProcessEnv, launch = false): Rea
     'email-transport', 'Use a valid SMTP port and matching SMTP username/password configuration.');
   require(env.EMAIL_WORKER_ENABLED === 'true' || env.EMAIL_DELIVERY_SCHEDULED === 'true',
     'email-delivery', 'Enable the email worker, or explicitly attest an externally configured delivery scheduler.');
-  if (launch) require(env.MOYASAR_LIVE === 'true' && env.ENABLE_LIVE_BOOKING === 'true'
+  if (launch && env.ENABLE_WHATSAPP_RESERVATIONS !== 'true') require(env.MOYASAR_LIVE === 'true' && env.ENABLE_LIVE_BOOKING === 'true'
     && env.MOYASAR_SECRET_KEY?.startsWith('sk_live_') && env.MOYASAR_PUBLISHABLE_KEY?.startsWith('pk_live_') && env.MOYASAR_WEBHOOK_SECRET,
     'live-booking', 'Live launch needs approved matching live payment keys, webhook secret and both live flags.');
   return issues;

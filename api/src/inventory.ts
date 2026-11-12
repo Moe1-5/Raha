@@ -161,6 +161,18 @@ export async function lockPaymentInventory(client: PoolClient, holdId: string, r
   return result.rows[0]?.unexpired === true;
 }
 
+export async function lockQuoteInventory(client: PoolClient, roomTypeId: string, dates: string[], rooms: number, guests: number) {
+  const room = await roomStatus(client, roomTypeId);
+  if (!room.is_active || !room.hotel_active || guests > rooms * room.max_guests) throw new ApiError(409, 'Quoted room is no longer available');
+  for (const date of dates) {
+    const inventory = await night(client, roomTypeId, date, true);
+    const occupancy = await counts(client, roomTypeId, date);
+    if (!inventory || inventory.allotment - inventory.staff_blocked - occupancy.held - occupancy.booked < rooms) {
+      throw new ApiError(409, `Not enough rooms on ${date}`);
+    }
+  }
+}
+
 function validateDay(date: string) {
   const timestamp = Date.parse(`${date}T00:00:00Z`);
   if (!Number.isFinite(timestamp)) throw new ApiError(400, 'Invalid stay date');

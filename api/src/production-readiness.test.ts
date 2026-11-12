@@ -12,6 +12,12 @@ test('production preflight permits a safely configured dark launch without enabl
   assert.deepEqual(productionReadiness(safe), []);
   assert.ok(productionReadiness(safe, true).some(issue => issue.check === 'live-booking'));
 });
+test('WhatsApp launch needs a destination and rejects mixed live gateway configuration', () => {
+  const whatsapp = { ...safe, ENABLE_WHATSAPP_RESERVATIONS: 'true', WHATSAPP_RESERVATION_NUMBER: '+966500000001' };
+  assert.deepEqual(productionReadiness(whatsapp, true), []);
+  assert.ok(productionReadiness({ ...whatsapp, WHATSAPP_RESERVATION_NUMBER: '' }, true).some(issue => issue.check === 'runtime'));
+  assert.ok(productionReadiness({ ...whatsapp, ENABLE_LIVE_BOOKING: 'true' }, true).some(issue => issue.check === 'runtime'));
+});
 test('preflight rejects demo settings, missing storage/email, broad proxy trust and retained bootstrap credentials', () => {
   for (const change of [
     { NODE_ENV: 'development' }, { DATABASE_URL: 'postgres://raha:private@db.internal/raha_demo' },

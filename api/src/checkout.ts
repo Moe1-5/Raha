@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { moyasarKeysMatchMode } from './config.js';
 
 type Hold = { id: string; room_type_id: string; check_in: string; check_out: string; room_count: number; guest_count: number; total_halalas: number; status: string; expires_at: Date };
-type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number; customer_id: string | null };
+type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number; customer_id: string | null; channel: 'gateway' | 'whatsapp' };
 export type VerifiedPayment = { id: string; status: string; amount: number; currency: string; metadata?: Record<string, unknown> | null; live?: boolean };
 
 function secret(): string {
@@ -17,7 +17,7 @@ function secret(): string {
   return value;
 }
 
-function derivedToken(kind: string, id: string): string {
+export function derivedToken(kind: string, id: string): string {
   return createHmac('sha256', secret()).update(`${kind}:${id}`).digest('base64url');
 }
 
@@ -34,7 +34,8 @@ function matches(a: string | undefined, b: string | undefined): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function paymentMode(): 'moyasar' | 'mock' | 'unconfigured' {
+export function paymentMode(): 'whatsapp' | 'moyasar' | 'mock' | 'unconfigured' {
+  if (process.env.ENABLE_WHATSAPP_RESERVATIONS === 'true') return 'whatsapp';
   if (process.env.NODE_ENV === 'production' && (process.env.MOYASAR_LIVE !== 'true' || process.env.ENABLE_LIVE_BOOKING !== 'true')) return 'unconfigured';
   if (moyasarKeysMatchMode()) return 'moyasar';
   if (process.env.MOYASAR_SECRET_KEY || process.env.MOYASAR_PUBLISHABLE_KEY || process.env.MOYASAR_WEBHOOK_SECRET) return 'unconfigured';
@@ -43,7 +44,9 @@ export function paymentMode(): 'moyasar' | 'mock' | 'unconfigured' {
 }
 
 export async function createCheckout(input: { holdId: string; guestName: string; guestEmail: string; guestPhone: string; idempotencyKey: string; customerId?: string }) {
-  if (paymentMode() === 'unconfigured') throw new ApiError(503, 'Online checkout is not configured');
+  const mode = paymentMode();
+  if (mode === 'unconfigured') throw new ApiError(503, 'Online checkout is not configured');
+  const channel = mode === 'whatsapp' ? 'whatsapp' : 'gateway';
   secret();
   return transaction(async (client) => {
     if (input.customerId) {
@@ -51,13 +54,14 @@ export async function createCheckout(input: { holdId: string; guestName: string;
       if (!customer.rowCount) throw new ApiError(401, 'Active customer account with matching email required');
     }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 2))', [input.idempotencyKey]);
-    const previous = await client.query<{ id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; expires_at: Date; total_halalas: number; status: string; customer_id: string | null }>(
-      `SELECT c.id,c.hold_id,c.guest_name,c.guest_email,c.guest_phone,c.expires_at,h.total_halalas,h.subtotal_halalas,h.discount_halalas,h.discount_code,c.status,c.customer_id
+    const previous = await client.query<Checkout>(
+      `SELECT c.*,h.total_halalas,h.subtotal_halalas,h.discount_halalas,h.discount_code
        FROM checkout_sessions c JOIN booking_holds h ON h.id=c.hold_id WHERE c.idempotency_key=$1`, [input.idempotencyKey]);
     if (previous.rows[0]) {
       const row = previous.rows[0];
       if (row.hold_id !== input.holdId || row.guest_name !== input.guestName || row.guest_email !== input.guestEmail || row.guest_phone !== input.guestPhone || row.customer_id !== (input.customerId ?? null)) throw new ApiError(409, 'Idempotency key already used for another checkout');
-      return publicCheckout(row, true);
+      if (row.channel !== channel) throw new ApiError(409, 'Checkout channel changed. Start a new reservation');
+      return publicCheckout(row, mode, true);
     }
     const hold = await client.query<Hold & {subtotal_halalas:number;discount_halalas:number;discount_code:string|null}>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at,subtotal_halalas,discount_halalas,discount_code
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [input.holdId]);
@@ -66,18 +70,21 @@ export async function createCheckout(input: { holdId: string; guestName: string;
     if (row.status !== 'active' || row.expires_at.getTime() <= Date.now()) throw new ApiError(409, 'Hold expired');
     if (row.total_halalas < 100) throw new ApiError(409, 'Online payment requires at least SAR 1.00');
     const id = randomUUID();
-    await client.query(
-      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null]);
-    return publicCheckout({ ...row,id, status: 'pending' }, false);
+    const inserted = await client.query<{ expires_at: Date }>(
+      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id,channel)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $10='whatsapp' THEN (($11::date+1)::timestamp AT TIME ZONE 'Asia/Riyadh') ELSE $8 END,$9,$10)
+       RETURNING expires_at`,
+      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null, channel, row.check_in]);
+    if (channel === 'whatsapp') await client.query("UPDATE booking_holds SET status='expired' WHERE id=$1", [row.id]);
+    return publicCheckout({ ...row,id, expires_at: inserted.rows[0]!.expires_at, status: 'pending' }, mode, false);
   });
 }
 
-function publicCheckout(row: { id: string; expires_at: Date; total_halalas: number; status: string;subtotal_halalas?:number;discount_halalas?:number;discount_code?:string|null }, reused: boolean) {
+function publicCheckout(row: { id: string; expires_at: Date; total_halalas: number; status: string;subtotal_halalas?:number;discount_halalas?:number;discount_code?:string|null }, mode: ReturnType<typeof paymentMode>, reused: boolean) {
   return { id: row.id, clientToken: derivedToken('checkout', row.id), expiresAt: row.expires_at,
-    amountHalalas: row.total_halalas,subtotalHalalas:row.subtotal_halalas??row.total_halalas,discountHalalas:row.discount_halalas??0,discountCode:row.discount_code??null, currency: 'SAR', status: row.status, mode: paymentMode(),
-    publishableKey: paymentMode() === 'moyasar' ? process.env.MOYASAR_PUBLISHABLE_KEY : undefined, reused };
+    amountHalalas: row.total_halalas,subtotalHalalas:row.subtotal_halalas??row.total_halalas,discountHalalas:row.discount_halalas??0,discountCode:row.discount_code??null, currency: 'SAR', status: row.status, mode,
+    whatsappNumber: mode === 'whatsapp' ? process.env.WHATSAPP_RESERVATION_NUMBER : undefined,
+    publishableKey: mode === 'moyasar' ? process.env.MOYASAR_PUBLISHABLE_KEY : undefined, reused };
 }
 
 export async function fetchMoyasarPayment(id: string): Promise<VerifiedPayment> {
@@ -113,6 +120,7 @@ export async function reconcilePayment(checkoutId: string, payment: VerifiedPaym
       JOIN booking_holds h ON h.id=c.hold_id WHERE c.id=$1 FOR UPDATE OF c`, [checkoutId]);
     const checkout = checkoutResult.rows[0];
     if (!checkout) throw new ApiError(404, 'Checkout not found');
+    if (checkout.channel !== 'gateway') throw new ApiError(409, 'Checkout requires manual confirmation');
     const existing = await client.query<{ id: string; checkout_id: string; status: string }>(
       "SELECT id,checkout_id,status FROM payment_attempts WHERE provider='moyasar' AND provider_reference=$1", [payment.id]);
     if (existing.rows[0] && existing.rows[0].checkout_id !== checkoutId) throw new ApiError(409, 'Payment belongs to another checkout');
@@ -184,6 +192,7 @@ export async function mockCheckoutPayment(checkoutId: string, token: string | un
   return transaction(async (client) => {
     const checkout = await client.query<Checkout>('SELECT * FROM checkout_sessions WHERE id=$1 FOR UPDATE', [checkoutId]);
     const row = checkout.rows[0]!;
+    if (row.channel !== 'gateway') throw new ApiError(409, 'Checkout requires manual confirmation');
     if (row.status === 'confirmed' && row.booking_id) return { status: 'confirmed', bookingId: row.booking_id,
       ...await originalBookingAccess(client, row.booking_id) };
     const hold = await client.query<Hold>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at
