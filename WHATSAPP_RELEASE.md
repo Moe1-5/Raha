@@ -1,6 +1,6 @@
 # WhatsApp reservations release
 
-Branch `codex/whatsapp-reservations` in the separate `whatsapp-release` checkout. Start from a staging API and an empty or sanitized staging PostgreSQL database. Use two hotels, one active room type per hotel, a few future dates priced in SAR, one admin, one customer, and staff assigned to just one hotel. Give one hotel an email recipient. Use a local inbox or authorized test recipients.
+Branch `release/whatsapp-reservations` in the separate `whatsapp-release` checkout. Start from a staging API and an empty or sanitized staging PostgreSQL database. Use two hotels, one active room type per hotel, a few future dates priced in SAR, one admin, one customer, and staff assigned to just one hotel. Give one hotel an email recipient. Use a local inbox or authorized test recipients.
 
 ## Reservation flow
 
