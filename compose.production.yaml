@@ -1,0 +1,66 @@
+name: raha-production
+
+x-api: &api
+  image: raha-api:${RAHA_RELEASE_TAG:?Set RAHA_RELEASE_TAG to the release commit}
+  build:
+    context: ./api
+  env_file:
+    - ${RAHA_API_ENV_FILE:?Set RAHA_API_ENV_FILE to the private API environment file}
+  environment:
+    NODE_ENV: production
+    HOST: 0.0.0.0
+    PORT: "4100"
+    IMAGE_UPLOAD_DIR: /app/uploads
+    ALLOWED_ORIGINS: https://${RAHA_DOMAIN:?Set RAHA_DOMAIN to the site hostname}
+    TRUSTED_PROXY_ADDRESSES: 172.30.42.10
+    ENABLE_WHATSAPP_RESERVATIONS: "true"
+    ENABLE_LIVE_BOOKING: "false"
+    MOYASAR_LIVE: "false"
+  init: true
+
+services:
+  migrate:
+    <<: *api
+    command: [sh, -ec, "node dist/cli/production-readiness.js --launch && node dist/cli/migrate.js"]
+    restart: "no"
+
+  api:
+    <<: *api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    volumes:
+      - hotel_images:/app/uploads
+
+  web:
+    image: raha-web:${RAHA_RELEASE_TAG:?Set RAHA_RELEASE_TAG to the release commit}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    environment:
+      RAHA_DOMAIN: ${RAHA_DOMAIN:?Set RAHA_DOMAIN to the site hostname}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      default:
+        ipv4_address: 172.30.42.10
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.42.0/24
+
+volumes:
+  hotel_images:
+  caddy_data:
+  caddy_config:

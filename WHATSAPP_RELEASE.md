@@ -39,12 +39,25 @@ Run `bun test tests` in the checkout root. From `api`, run `bun run test` and `b
 
 ## Deployment
 
-- Choose the host and provision a private PostgreSQL database, persistent image storage, production secrets, backups, monitoring and HTTPS. This checkout uses the existing persistent image directory.
-- Apply the database migrations through `023_whatsapp_reservations.sql` before running the new API. Build the frontend with `VITE_ENABLE_RESERVATIONS=true` and its production API URL. For a relative `/api` URL, set `RAHA_SAME_ORIGIN_API=true` and configure the host to route that path to the API.
-- On the server set `ENABLE_WHATSAPP_RESERVATIONS=true`, `WHATSAPP_RESERVATION_NUMBER=+<country-code-and-number>`, `ENABLE_LIVE_BOOKING=false` and `MOYASAR_LIVE=false`. Use the verified business number the reservation team will monitor. Keep development and finance simulation settings disabled in production.
-- Configure SMTP, a private outbox key and the worker using [Booking emails](api/BOOKING_EMAILS.md). The Gmail account used for vendor correspondence is separate from the app's email delivery. Confirm an authorized message reaches an inbox from the production sender before launch. Guest recovery on another device requires working email.
-- Set the approved booking, cancellation, privacy and pricing copy for this workflow and make sure staff can reconcile external payments and cancellations. See [Saudi launch review](SAUDI_LAUNCH_REVIEW.md) for the existing policy work.
-- Run the server configuration check with `bun run production:check --launch` from `api`. Then complete a staging guest-to-admin-to-customer test before directing public traffic to the release.
+For a Linux host with Docker Compose, use `compose.production.yaml`. It builds the API and website from the same checkout, runs the configuration check and migrations before starting the API, and serves HTTPS and `/api/*` from one hostname. Only the web server publishes ports.
+
+1. Provision a private PostgreSQL database reachable from the API containers. Use its private hostname or address in `DATABASE_URL`. Create a private API environment file outside the checkout and restrict access to it. Set `DATABASE_URL`, `BOOKING_ACCESS_SECRET`, the verified `WHATSAPP_RESERVATION_NUMBER` in international format, and the SMTP, sender, outbox key and worker settings from [Booking emails](api/BOOKING_EMAILS.md). Keep these values out of the frontend build. The Compose file supplies the WhatsApp mode, disables live card checkout and sets the mounted image path.
+2. Point the hostname to the host and allow inbound TCP 80 and 443 for HTTPS. Check that Docker subnet `172.30.42.0/24` does not overlap the host or database network. If you change it, update the web server address and the API's trusted proxy address together. Use a separate hostname and database for staging. To run both stacks on one host, use separate Compose project names and override staging's published ports and Docker subnet.
+3. Take a database restore point and preserve the `hotel_images` volume before upgrades. For a fresh deployment, import the approved catalogue, images and inventory. Create the first admin through the private bootstrap command described in [API operations](api/OPERATIONS.md).
+4. Run the release commands from the checkout root on the target host.
+
+```sh
+export RAHA_DOMAIN=booking.example.com
+export RAHA_API_ENV_FILE=/etc/raha/production.env
+export RAHA_RELEASE_TAG="$(git rev-parse --short HEAD)"
+docker compose -f compose.production.yaml up -d --build --wait
+curl --fail "https://${RAHA_DOMAIN}/api/health"
+curl --fail "https://${RAHA_DOMAIN}/api/v1/checkout/config"
+```
+
+The checks should return `{"ok":true}` and `{"mode":"whatsapp"}`. Keep the database and image backups together and preserve Caddy's `caddy_data` volume across releases. For separate hosting, use `api/Dockerfile`, run the migrations through `023_whatsapp_reservations.sql` as a release job, and build the frontend with the HTTPS API URL and reservations enabled.
+
+Before routing public traffic, complete the staging guest-to-admin-to-customer test, including an authorized SMTP delivery and booking recovery. Use the approved booking, cancellation, privacy and pricing copy for off-site payments. See [Saudi launch review](SAUDI_LAUNCH_REVIEW.md).
 
 ## Example confirmation email
 

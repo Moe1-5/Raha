@@ -18,15 +18,17 @@ let directory: string | undefined;
 try {
   assert.equal(demoSeedingEnabled(), false);
   assert.equal(demoPasswordLoginEnabled(), false);
-  assert.equal(paymentMode(), 'unconfigured');
+  const expectedMode = process.env.ENABLE_WHATSAPP_RESERVATIONS === 'true' ? 'whatsapp' : 'unconfigured';
+  assert.equal(paymentMode(), expectedMode);
   await app.ready();
   assert.equal((await app.inject('/health')).statusCode, 200);
+  assert.deepEqual((await app.inject('/v1/checkout/config')).json(), { mode: expectedMode });
   for (const url of ['/v1/dev/status', '/v1/dev/checkout-sessions/:checkoutId/complete']) {
     assert.equal(app.hasRoute({ method: url.includes('checkout') ? 'POST' : 'GET', url }), false);
   }
   assert.equal((await app.inject('/v1/admin/demo')).statusCode, 404);
   assert.equal((await app.inject({ method: 'POST', url: '/v1/admin/demo/seed', payload: {} })).statusCode, 404);
-  for (const url of ['/v1/admin/hotels', '/v1/staff/hotels', '/v1/customer/me']) {
+  for (const url of ['/v1/admin/hotels', '/v1/admin/whatsapp-reservations', '/v1/staff/hotels', '/v1/customer/me']) {
     assert.equal((await app.inject(url)).statusCode, 401);
   }
   assert.equal((await app.inject({ url: '/v1/hotels', headers: { origin: 'https://untrusted.example.invalid' } })).statusCode, 403);

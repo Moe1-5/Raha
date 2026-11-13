@@ -57,3 +57,7 @@ jobs:
         run: docker build -t raha-api:verified ./api
       - name: Check production image native image processor
         run: docker run --rm --entrypoint node raha-api:verified --input-type=module -e "import assert from 'node:assert/strict'; import sharp from 'sharp'; assert.notEqual(process.getuid(),0); await sharp({create:{width:8,height:8,channels:3,background:'#ffffff'}}).webp().toBuffer();"
+      - name: Build and validate the HTTPS frontend image
+        run: |
+          docker build -f deploy/Dockerfile.web -t raha-web:verified .
+          docker run --rm -e RAHA_DOMAIN=release.example.invalid --entrypoint caddy raha-web:verified validate --config /etc/caddy/Caddyfile
