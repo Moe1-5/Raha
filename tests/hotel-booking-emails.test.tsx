@@ -27,7 +27,7 @@ const form = (value = settings(), dirty = true, busy = false) => renderToStaticM
 );
 
 test("defaults are disabled with a 09:00 enabled reminder and independent empty contact lists", () => {
-  expect(defaultBookingEmails()).toEqual({ enabled: false, reminderEnabled: true, reminderHour: 9, recipients: [] });
+  expect(defaultBookingEmails()).toEqual({ enabled: false, reminderEnabled: true, reminderHour: 9, checkInLinksEnabled: false, recipients: [] });
   const changed = defaultBookingEmails();
   changed.recipients.push(recipient);
   expect(defaultBookingEmails().recipients).toEqual([]);
@@ -98,7 +98,7 @@ test("email form has explicit top Update and Discard controls without credential
 test("enable and reminder checkboxes are independent; reminder hours span a Saudi day", () => {
   const markup = form(defaultBookingEmails());
   const checkboxes = markup.match(/<input[^>]*type="checkbox"[^>]*>/g)!;
-  expect(checkboxes).toHaveLength(2);
+  expect(checkboxes).toHaveLength(3);
   expect(checkboxes[0]).not.toContain("checked");
   expect(checkboxes[1]).toContain('checked=""');
   expect(markup).toContain("Asia/Riyadh");

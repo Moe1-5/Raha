@@ -1,23 +1,15 @@
 import sharp from 'sharp';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, unlink, readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
-import { transaction } from './db.js';
+import { pool, transaction } from './db.js';
 import { ApiError } from './errors.js';
 import { audit } from './inventory.js';
 import { imageUrl } from './hotel-image-urls.js';
+import { imageByteLimit, storageForImage, type StoredImageLocation } from './image-storage.js';
 
-export const imageByteLimit = 5 * 1024 * 1024;
+export { imageByteLimit } from './image-storage.js';
 let activeDecodes = 0;
-function imageDirectory(): string {
-  const configured = process.env.IMAGE_UPLOAD_DIR;
-  if (configured && !isAbsolute(configured)) throw new Error('IMAGE_UPLOAD_DIR must be absolute');
-  if (!configured && process.env.NODE_ENV === 'production') throw new Error('Persistent IMAGE_UPLOAD_DIR must be configured before enabling uploads');
-  return configured || resolve(process.cwd(), 'uploads');
-}
-export async function readHotelImage(id: string) {
-  // id has been UUID-validated by the route, never use filenames from a client.
-  return readFile(join(imageDirectory(), `${id}.webp`));
+export async function readHotelImage(image: StoredImageLocation) {
+  return storageForImage(image.storageProvider).read(image);
 }
 export async function normalizeHotelImage(input: Buffer) {
   if (!input.length || input.length > imageByteLimit) throw new ApiError(400, 'Image must be no larger than 5 MB');
@@ -42,7 +34,8 @@ export async function storeHotelImage(hotelId: string|null, actorId: string, inp
   const normalized = await normalizeHotelImage(input);
   if (normalized.data.length > imageByteLimit) throw new ApiError(400,'Image must be no larger than 5 MB');
   const hash = createHash('sha256').update(normalized.data).digest('hex');
-  let written: string | undefined;
+  const storage = storageForImage();
+  let written: StoredImageLocation | undefined;
   try {
     return await transaction(async client => {
       await client.query('SELECT id FROM users WHERE id=$1 FOR KEY SHARE',[actorId]);
@@ -52,19 +45,23 @@ export async function storeHotelImage(hotelId: string|null, actorId: string, inp
       if (existing) return { ...existing, src: imageUrl(existing.id) };
       const count = (await client.query('SELECT count(*)::integer AS total FROM hotel_images WHERE hotel_id IS NOT DISTINCT FROM $1',[hotelId])).rows[0].total;
       if (count >= (hotelId?100:200)) throw new ApiError(409,hotelId?'This hotel has reached its 100-image storage limit':'The site image library has reached its 200-image storage limit');
-      const id = randomUUID(), directory = imageDirectory();
-      await mkdir(directory,{recursive:true});
-      const path = join(directory,`${id}.webp`);
-      const file = await open(path,'wx',0o640); written = path;
-      try {await file.writeFile(normalized.data);} finally {await file.close();}
-      await client.query('INSERT INTO hotel_images(id,hotel_id,uploaded_by,sha256,byte_size,width,height) VALUES($1,$2,$3,$4,$5,$6,$7)',
-        [id,hotelId,actorId,hash,normalized.data.length,normalized.info.width,normalized.info.height]);
+      const id = randomUUID();
+      written = await storage.write(id, normalized.data);
+      await client.query('INSERT INTO hotel_images(id,hotel_id,uploaded_by,sha256,byte_size,width,height,storage_provider,object_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [id,hotelId,actorId,hash,normalized.data.length,normalized.info.width,normalized.info.height,written.storageProvider,written.objectKey]);
       await audit(client,actorId,hotelId?'hotel.image_upload':'site.image_upload',hotelId?'hotel':'image',hotelId??id,{imageId:id,byteSize:normalized.data.length});
       return { id, src:imageUrl(id), byteSize:normalized.data.length,width:normalized.info.width,height:normalized.info.height };
     });
   } catch(error) {
-    // Only clean up this request's new file after a failed database transaction.
-    if (written) await unlink(written).catch(()=>undefined);
+    // COMMIT acknowledgement can be lost. Keep the object if its DB record
+    // exists, or if the DB cannot establish whether the commit succeeded.
+    if (written) {
+      const image = written;
+      try {
+        const referenced = await pool.query('SELECT 1 FROM hotel_images WHERE id=$1', [image.id]);
+        if (!referenced.rowCount) await storage.remove(image);
+      } catch { /* Prefer a private orphan over deleting a committed image. */ }
+    }
     throw error;
   }
 }

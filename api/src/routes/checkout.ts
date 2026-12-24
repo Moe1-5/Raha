@@ -12,7 +12,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
   app.post('/v1/checkout-sessions', async (request, reply) => {
     const rateLimit = await consumePublicRateLimit('checkout_session', request.ip, 12, 60 * 60);
     if (!rateLimit.allowed) return reply.header('Retry-After', String(rateLimit.retryAfterSeconds)).code(429).send({ error: 'Too many checkout attempts. Please wait before trying again.' });
-    const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30) }), request.body);
+    const input = parse(z.object({ holdId: uuid, guestName: z.string().trim().min(2).max(150), guestEmail: z.email().max(254), guestPhone: z.string().trim().min(7).max(30), language: z.enum(['ar','en','tr']).optional() }), request.body);
     const customer = request.headers.authorization ? await customerIdentity(request.headers.authorization) : undefined;
     if (customer && customer.email.toLowerCase() !== input.guestEmail.trim().toLowerCase()) throw new ApiError(400, 'Use the signed-in customer email for this booking');
     const idempotencyKey = request.headers['idempotency-key'];

@@ -16,6 +16,7 @@ export type ApiOptions = {
   upload?: Blob;
   token?: string;
   checkoutToken?: string;
+  hotelCheckInToken?: string;
   bookingToken?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
@@ -25,6 +26,9 @@ export async function api<T>(
   options: ApiOptions = {},
 ): Promise<T> {
   const controller = new AbortController();
+  const body = options.body === undefined && ["POST", "PUT", "PATCH", "DELETE"].includes(options.method || "GET") && !options.upload
+    ? {}
+    : options.body;
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) controller.abort();
@@ -35,13 +39,14 @@ export async function api<T>(
       signal: controller.signal,
       cache: "no-store",
       headers: {
-        ...(options.upload ? { "Content-Type": "application/octet-stream" } : options.body !== undefined
+        ...(options.upload ? { "Content-Type": "application/octet-stream" } : body !== undefined
           ? { "Content-Type": "application/json" }
           : {}),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         ...(options.checkoutToken
           ? { "X-Checkout-Token": options.checkoutToken }
           : {}),
+        ...(options.hotelCheckInToken ? { 'X-Hotel-Check-In-Token': options.hotelCheckInToken } : {}),
         ...(options.bookingToken
           ? { "X-Booking-Token": options.bookingToken }
           : {}),
@@ -50,7 +55,7 @@ export async function api<T>(
           : {}),
       },
       body:
-        options.upload ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
+        options.upload ?? (body !== undefined ? JSON.stringify(body) : undefined),
     });
     const data = (await response.json().catch(() => ({}))) as Record<
       string,

@@ -6,6 +6,7 @@ import { tokenHash } from './security.js';
 import { queueBookingNotice } from './notifications.js';
 import { z } from 'zod';
 import { moyasarKeysMatchMode } from './config.js';
+import type { EmailLanguage } from './email-template.js';
 
 type Hold = { id: string; room_type_id: string; check_in: string; check_out: string; room_count: number; guest_count: number; total_halalas: number; status: string; expires_at: Date };
 type Checkout = { id: string; hold_id: string; guest_name: string; guest_email: string; guest_phone: string; status: string; booking_id: string | null; expires_at: Date; client_token_hash: string; total_halalas: number; customer_id: string | null; channel: 'gateway' | 'whatsapp' };
@@ -43,7 +44,7 @@ export function paymentMode(): 'whatsapp' | 'moyasar' | 'mock' | 'unconfigured' 
   return 'unconfigured';
 }
 
-export async function createCheckout(input: { holdId: string; guestName: string; guestEmail: string; guestPhone: string; idempotencyKey: string; customerId?: string }) {
+export async function createCheckout(input: { holdId: string; guestName: string; guestEmail: string; guestPhone: string; idempotencyKey: string; customerId?: string; language?: EmailLanguage }) {
   const mode = paymentMode();
   if (mode === 'unconfigured') throw new ApiError(503, 'Online checkout is not configured');
   const channel = mode === 'whatsapp' ? 'whatsapp' : 'gateway';
@@ -61,7 +62,7 @@ export async function createCheckout(input: { holdId: string; guestName: string;
       const row = previous.rows[0];
       if (row.hold_id !== input.holdId || row.guest_name !== input.guestName || row.guest_email !== input.guestEmail || row.guest_phone !== input.guestPhone || row.customer_id !== (input.customerId ?? null)) throw new ApiError(409, 'Idempotency key already used for another checkout');
       if (row.channel !== channel) throw new ApiError(409, 'Checkout channel changed. Start a new reservation');
-      return publicCheckout(row, mode, true);
+      return { ...publicCheckout(row, mode, true), ...(channel === 'whatsapp' ? { whatsappDetails: await whatsappQuoteDetails(client, row.id) } : {}) };
     }
     const hold = await client.query<Hold & {subtotal_halalas:number;discount_halalas:number;discount_code:string|null}>(`SELECT id,room_type_id,check_in::text,check_out::text,room_count,guest_count,total_halalas,status,expires_at,subtotal_halalas,discount_halalas,discount_code
       FROM booking_holds WHERE id=$1 FOR UPDATE`, [input.holdId]);
@@ -71,13 +72,23 @@ export async function createCheckout(input: { holdId: string; guestName: string;
     if (row.total_halalas < 100) throw new ApiError(409, 'Online payment requires at least SAR 1.00');
     const id = randomUUID();
     const inserted = await client.query<{ expires_at: Date }>(
-      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id,channel)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $10='whatsapp' THEN (($11::date+1)::timestamp AT TIME ZONE 'Asia/Riyadh') ELSE $8 END,$9,$10)
+      `INSERT INTO checkout_sessions (id,hold_id,guest_name,guest_email,guest_phone,client_token_hash,idempotency_key,expires_at,customer_id,channel,email_language)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $10='whatsapp' THEN (($11::date+1)::timestamp AT TIME ZONE 'Asia/Riyadh') ELSE $8 END,$9,$10,$12)
        RETURNING expires_at`,
-      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null, channel, row.check_in]);
+      [id, input.holdId, input.guestName, input.guestEmail, input.guestPhone, tokenHash(derivedToken('checkout', id)), input.idempotencyKey, row.expires_at, input.customerId ?? null, channel, row.check_in, input.language ?? 'en']);
     if (channel === 'whatsapp') await client.query("UPDATE booking_holds SET status='expired' WHERE id=$1", [row.id]);
-    return publicCheckout({ ...row,id, expires_at: inserted.rows[0]!.expires_at, status: 'pending' }, mode, false);
+    return { ...publicCheckout({ ...row,id, expires_at: inserted.rows[0]!.expires_at, status: 'pending' }, mode, false),
+      ...(channel === 'whatsapp' ? { whatsappDetails: await whatsappQuoteDetails(client, id) } : {}) };
   });
+}
+
+async function whatsappQuoteDetails(client: Queryable, checkoutId: string) {
+  const result = await client.query(`SELECT c.guest_name AS "guestName",c.guest_email AS "guestEmail",c.guest_phone AS "guestPhone",
+    h.check_in::text AS "checkIn",h.check_out::text AS "checkOut",h.room_count AS rooms,h.guest_count AS guests,
+    ARRAY[hotel.name_ar,hotel.name_en,hotel.name_tr] AS hotel,ARRAY[r.name_ar,r.name_en,r.name_tr] AS room
+    FROM checkout_sessions c JOIN booking_holds h ON h.id=c.hold_id
+    JOIN room_types r ON r.id=h.room_type_id JOIN hotels hotel ON hotel.id=r.hotel_id WHERE c.id=$1`, [checkoutId]);
+  return result.rows[0];
 }
 
 function publicCheckout(row: { id: string; expires_at: Date; total_halalas: number; status: string;subtotal_halalas?:number;discount_halalas?:number;discount_code?:string|null }, mode: ReturnType<typeof paymentMode>, reused: boolean) {
@@ -173,9 +184,12 @@ export async function verifyCheckoutClient(checkoutId: string, token: string | u
 
 export async function checkoutStatus(checkoutId: string, token: string | undefined) {
   await verifyCheckoutClient(checkoutId, token);
-  const result = await pool.query<{ status: string; booking_id: string | null; expires_at: Date }>('SELECT status,booking_id,expires_at FROM checkout_sessions WHERE id=$1', [checkoutId]);
+  const result = await pool.query<Checkout>(`SELECT c.*,h.total_halalas,h.subtotal_halalas,h.discount_halalas,h.discount_code
+    FROM checkout_sessions c JOIN booking_holds h ON h.id=c.hold_id WHERE c.id=$1`, [checkoutId]);
   const row = result.rows[0]!;
   return { status: row.status === 'pending' && row.expires_at.getTime() <= Date.now() ? 'expired' : row.status,
+    ...(row.channel === 'whatsapp' && row.status === 'pending' && row.expires_at.getTime() > Date.now()
+      ? { whatsappCheckout: { ...publicCheckout(row, 'whatsapp', true), whatsappDetails: await whatsappQuoteDetails(pool, checkoutId) } } : {}),
     bookingId: row.booking_id ?? undefined, ...(row.booking_id ? await originalBookingAccess(pool, row.booking_id) : {}) };
 }
 

@@ -1,6 +1,6 @@
 import { transaction } from "./db.js";
 import { ApiError } from "./errors.js";
-import { demoPasswordLoginEnabled } from './demo-environment.js';
+import { demoPasswordLoginEnabled, pilotPasswordLoginEnabled } from './demo-environment.js';
 import {
   randomToken,
   tokenHash,
@@ -55,10 +55,12 @@ export async function sharedLogin(email: string, password: string) {
       throw new ApiError(401, "Invalid credentials");
     const token = randomToken();
     if (user) {
-      if (demoPasswordLoginEnabled()) {
+      const pilotLogin = pilotPasswordLoginEnabled();
+      if (demoPasswordLoginEnabled() || pilotLogin) {
         await client.query('UPDATE login_challenges SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [user.id]);
         await client.query("INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '8 hours')", [user.id, tokenHash(token)]);
-        await client.query("INSERT INTO audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,'demo.password_login','user',$2,'{\"demoOnly\":true}')", [user.id, user.id]);
+        await client.query("INSERT INTO audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,'user',$3,$4::jsonb)",
+          [user.id, pilotLogin ? 'pilot.password_login' : 'demo.password_login', user.id, JSON.stringify(pilotLogin ? { pilotOnly: true } : { demoOnly: true })]);
         return {
           verificationRequired: false as const, token, expiresInSeconds: 28800,
           user: { id: user.id, email: user.email, role: user.role },

@@ -20,8 +20,9 @@ RUN bun install --production --frozen-lockfile && mkdir -p /app/uploads && chown
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 
-# Production operators must explicitly configure IMAGE_UPLOAD_DIR=/app/uploads
-# and mount persistent storage here. The review Compose file is not production.
+# Filesystem production requires IMAGE_UPLOAD_DIR=/app/uploads and a persistent
+# volume. R2 production uses server-only bucket credentials instead; legacy
+# filesystem images must be migrated before removing their source volume.
 USER node
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

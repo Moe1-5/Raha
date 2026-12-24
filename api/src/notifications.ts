@@ -3,9 +3,11 @@ import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { pool, transaction, type Queryable } from './db.js';
 import { bookingEmailColumns, bookingEmailEligible, queueHotelBookingEmails } from './hotel-booking-emails.js';
-import type { BookingEmailDetails } from './booking-email-content.js';
+import { customerBookingEmail, type BookingEmailDetails, type EmailLanguage } from './booking-email-content.js';
+import { plainEmailTemplate } from './email-template.js';
+import { queueAdminBookingEmail } from './admin-booking-emails.js';
 
-type EmailBody = { subject: string; text: string };
+type EmailBody = { subject: string; text: string; html?: string };
 export type DeliveryEmail = EmailBody & { id: string; recipient: string };
 export type EmailSender = (email: DeliveryEmail) => Promise<void>;
 
@@ -48,31 +50,33 @@ function decrypt(value: string): EmailBody {
   return JSON.parse(Buffer.concat([cipher.update(ciphertext), cipher.final()]).toString('utf8')) as EmailBody;
 }
 
-export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date; availableAt?: Date; bookingId?: string; supportThreadId?: string; hotelId?: string; recipientId?: string }): Promise<void> {
-  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at,booking_id,support_thread_id,available_at,notify_hotel_id,notify_recipient_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),$9,$10) ON CONFLICT (deduplication_key) DO NOTHING`,
-    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text }), input.expiresAt ?? null, input.bookingId ?? null, input.supportThreadId ?? null, input.availableAt ?? null, input.hotelId ?? null, input.recipientId ?? null]);
+export async function queueEmail(client: Queryable, input: EmailBody & { kind: string; recipient: string; key: string; expiresAt?: Date; availableAt?: Date; bookingId?: string; supportThreadId?: string; hotelId?: string; recipientId?: string; adminUserId?: string }): Promise<void> {
+  await client.query(`INSERT INTO email_outbox (deduplication_key,kind,recipient,encrypted_payload,expires_at,booking_id,support_thread_id,available_at,notify_hotel_id,notify_recipient_id,notify_admin_user_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),$9,$10,$11) ON CONFLICT (deduplication_key) DO NOTHING`,
+    [input.key, input.kind, input.recipient, encrypt({ subject: input.subject, text: input.text, html: input.html }), input.expiresAt ?? null, input.bookingId ?? null, input.supportThreadId ?? null, input.availableAt ?? null, input.hotelId ?? null, input.recipientId ?? null, input.adminUserId ?? null]);
 }
 
 export async function queueBookingNotice(client: Queryable, bookingId: string, kind: 'booking_confirmation' | 'support_reply', eventId = bookingId, channel: 'gateway' | 'whatsapp' = 'gateway'): Promise<void> {
   if (!process.env.EMAIL_OUTBOX_KEY) return;
-  const result = await client.query<BookingEmailDetails>(
-    `SELECT ${bookingEmailColumns}
+  const result = await client.query<BookingEmailDetails & { email_language: EmailLanguage }>(
+    `SELECT ${bookingEmailColumns},COALESCE((SELECT c.email_language FROM checkout_sessions c WHERE c.booking_id=b.id ORDER BY c.created_at DESC LIMIT 1),'en') AS email_language
       FROM bookings b JOIN room_types r ON r.id=b.room_type_id JOIN hotels h ON h.id=r.hotel_id WHERE b.id=$1`, [bookingId]);
   const booking = result.rows[0]!;
   const support = kind === 'support_reply'
     ? await client.query<{ thread_id: string }>('SELECT thread_id FROM support_messages WHERE id=$1', [eventId])
     : null;
-  const amountLabel = channel === 'whatsapp' ? 'إجمالي الحجز / Booking total / Rezervasyon toplamı' : 'Paid / مدفوع / Ödendi';
-  const text = kind === 'booking_confirmation'
-    ? `الحجز مؤكد / Booking confirmed / Rezervasyon onaylandı\n\n${booking.guest_name}\n${booking.hotel_name_ar} / ${booking.hotel_name_en} / ${booking.hotel_name_tr}\n${booking.room_name_ar} / ${booking.room_name_en} / ${booking.room_name_tr}\n${booking.check_in} → ${booking.check_out} (Asia/Riyadh)\nRooms / الغرف / Odalar: ${booking.room_count}\nGuests / الضيوف / Misafir: ${booking.guest_count}\nEmail / البريد / E-posta: ${booking.guest_email}\nPhone / الهاتف / Telefon: ${booking.guest_phone}\n${amountLabel}: SAR ${(booking.total_halalas / 100).toFixed(2)}\n\n`
-    : 'لديك رد جديد من الدعم / Raha support has replied / Destek ekibinden yeni yanıt var.\n\n';
+  const confirmation = kind === 'booking_confirmation'
+    ? customerBookingEmail(booking, booking.email_language, channel !== 'whatsapp', process.env.EMAIL_FROM || 'Raha support') : null;
   await queueEmail(client, {
     kind, key: `${kind}:${eventId}`, recipient: booking.guest_email, bookingId, supportThreadId: support?.rows[0]?.thread_id,
     subject: kind === 'booking_confirmation' ? 'Raha — Booking confirmed / تأكيد الحجز' : 'Raha — Support update / تحديث الدعم',
-    text: `${text}Booking reference / مرجع الحجز / Rezervasyon numarası: ${bookingId}\n${kind === 'booking_confirmation' ? `Booking date / تاريخ الحجز / Rezervasyon tarihi: ${booking.created_at.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' })}\n\n` : '\n'}للدخول من جهاز آخر، استعد الحجز باستخدام هذا المرجع والبريد المسجل.\nTo access your booking from another device, use this reference and your booking email to request a recovery code.\nBaşka bir cihazdan erişmek için bu numara ve e-posta adresinizle bir kurtarma kodu isteyin.\n\nلأي تغيير أو إلغاء، تواصل مع الدعم.\nContact Raha support for changes or cancellation.\nDeğişiklik veya iptal için Raha destek ekibiyle iletişime geçin.${kind === 'booking_confirmation' ? `\n\nCustomer service / خدمة العملاء / Müşteri hizmetleri: ${process.env.EMAIL_FROM || 'Raha support'}\nSaudi Ministry of Tourism / وزارة السياحة / Turizm Bakanlığı: 930` : ''}`
+    text: `لديك رد جديد من الدعم / Raha support has replied / Destek ekibinden yeni yanıt var.\n\nBooking reference / مرجع الحجز / Rezervasyon numarası: ${bookingId}\n\nللدخول من جهاز آخر، استعد الحجز باستخدام هذا المرجع والبريد المسجل.\nTo access your booking from another device, use this reference and your booking email to request a recovery code.\nBaşka bir cihazdan erişmek için bu numara ve e-posta adresinizle bir kurtarma kodu isteyin.`,
+    ...(confirmation || {}),
   });
-  if (kind === 'booking_confirmation') await queueHotelBookingEmails(client, bookingId);
+  if (kind === 'booking_confirmation') {
+    await queueHotelBookingEmails(client, bookingId);
+    await queueAdminBookingEmail(client, bookingId, 'admin_booking_confirmed');
+  }
 }
 
 export async function sendSmtpEmail(email: DeliveryEmail): Promise<void> {
@@ -89,7 +93,7 @@ export async function sendSmtpEmail(email: DeliveryEmail): Promise<void> {
   try {
     const sent = await transport.sendMail({
       from: { name: 'Raha / رحلة الراحة', address: process.env.EMAIL_FROM! },
-      to: [{ address: email.recipient }], subject: email.subject, text: email.text,
+      to: [{ address: email.recipient }], subject: email.subject, text: email.text, html: email.html || plainEmailTemplate(email.subject, email.text),
       messageId: `<${email.id}@${process.env.EMAIL_FROM!.split('@')[1]}>`
     });
     if (!sent.accepted.length || sent.rejected.length) throw new Error('SMTP recipient was not accepted');

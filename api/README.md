@@ -1,5 +1,7 @@
 # Raha reservation API
 
+For private Cloudflare image storage, see [R2 setup, verification and migration](R2_STORAGE.md). `IMAGE_STORAGE_PROVIDER=r2` applies to hotel/room and site/offer uploads. It preserves existing image URLs and publication controls. Filesystem storage remains available for local development and persistent-volume deployments.
+
 Current release evidence and outstanding hosting/provider/business requirements:
 [Production readiness — October 18](../PRODUCTION_READINESS.md). Use
 `bun run production:check` in the intended production environment, or

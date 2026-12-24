@@ -5,6 +5,7 @@ const safe = {
   NODE_ENV: 'production', DATABASE_URL: 'postgres://raha:fixture-private-only@db.internal/raha_production',
   BOOKING_ACCESS_SECRET: 'fixture-booking-secret-only-at-least-32-characters',
   ALLOWED_ORIGINS: 'https://raha.example', IMAGE_UPLOAD_DIR: '/var/lib/raha/images',
+  PUBLIC_SITE_URL: 'https://raha.example',
   EMAIL_FROM: 'reservations@raha.example', SMTP_HOST: 'smtp.raha.example',
   EMAIL_OUTBOX_KEY: 'a'.repeat(64), EMAIL_WORKER_ENABLED: 'true',
 };
@@ -17,6 +18,16 @@ test('WhatsApp launch needs a destination and rejects mixed live gateway configu
   assert.deepEqual(productionReadiness(whatsapp, true), []);
   assert.ok(productionReadiness({ ...whatsapp, WHATSAPP_RESERVATION_NUMBER: '' }, true).some(issue => issue.check === 'runtime'));
   assert.ok(productionReadiness({ ...whatsapp, ENABLE_LIVE_BOOKING: 'true' }, true).some(issue => issue.check === 'runtime'));
+});
+
+test('launch needs a permanent public site matching the approved origin for staff email links', () => {
+  const whatsapp = { ...safe, ENABLE_WHATSAPP_RESERVATIONS: 'true', WHATSAPP_RESERVATION_NUMBER: '+966500000001' };
+  for (const value of ['', 'http://raha.example', 'https://pilot.trycloudflare.com', 'https://other.example',
+    'https://user:password@raha.example', 'https://raha.example/path', 'https://raha.example?token=private', 'https://raha.example#fragment']) {
+    assert.ok(productionReadiness({ ...whatsapp, PUBLIC_SITE_URL: value }, true).some(issue => issue.check === 'public-site'));
+  }
+  assert.deepEqual(productionReadiness(whatsapp, true), []);
+  assert.ok(!productionReadiness({ ...safe, PUBLIC_SITE_URL: '' }).some(issue => issue.check === 'public-site'));
 });
 test('preflight rejects demo settings, missing storage/email, broad proxy trust and retained bootstrap credentials', () => {
   for (const change of [

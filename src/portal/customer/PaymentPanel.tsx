@@ -4,6 +4,7 @@ import { api, sar, isUuid } from "../api";
 import { useLocale } from "../shared/Locale";
 import { Alert, Button, Panel } from "../shared/ui";
 import { checkoutExpired, checkoutRemaining } from "./booking-state";
+import type { WhatsAppQuoteDetails } from "./whatsapp-quote";
 export type Checkout = {
   id: string;
   clientToken: string;
@@ -17,12 +18,14 @@ export type Checkout = {
   publishableKey?: string;
   whatsappNumber?: string;
   whatsappQuote?: string;
+  whatsappDetails?: WhatsAppQuoteDetails;
 };
 export type Confirmation = {
   status: string;
   bookingId?: string;
   accessToken?: string;
   accessRecoveryRequired?: boolean;
+  whatsappCheckout?: Checkout;
 };
 type ProviderWindow = Window & {
   Moyasar?: { init(config: Record<string, unknown>): void };

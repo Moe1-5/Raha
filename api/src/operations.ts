@@ -1,4 +1,6 @@
 import { pool, transaction } from './db.js';
+import type { PoolClient } from 'pg';
+import { queueAdminBookingEmail } from './admin-booking-emails.js';
 import { todayInSaudi } from './dates.js';
 import { ApiError } from './errors.js';
 import { audit } from './inventory.js';
@@ -79,6 +81,12 @@ export async function changeStayStatus(userId: string, hotelId: string, bookingI
   return transaction(async (client) => {
     const assignment = await client.query('SELECT 1 FROM user_hotel_assignments WHERE user_id=$1 AND hotel_id=$2', [userId, hotelId]);
     if (!assignment.rowCount) throw new ApiError(403, 'Hotel is not assigned to this account');
+    return recordStayAction(client, userId, hotelId, bookingId, action);
+  });
+}
+
+// Callers must authenticate a hotel assignment or validate a scoped email link first.
+export async function recordStayAction(client: PoolClient, userId: string | null, hotelId: string, bookingId: string, action: StayAction, recipientId?: string) {
     const result = await client.query<{ id: string; status: string; check_in: string; check_out: string }>(
       `SELECT b.id,b.status,b.check_in::text,b.check_out::text FROM bookings b
        JOIN room_types r ON r.id=b.room_type_id WHERE b.id=$1 AND r.hotel_id=$2 FOR UPDATE OF b`, [bookingId, hotelId]);
@@ -87,9 +95,9 @@ export async function changeStayStatus(userId: string, hotelId: string, bookingI
     const { status: target, reused } = nextStayStatus(booking.status, action, booking.check_in, booking.check_out, todayInSaudi());
     if (reused) return { id: bookingId, status: target, reused: true };
     await client.query('UPDATE bookings SET status=$2 WHERE id=$1', [bookingId, target]);
-    await audit(client, userId, `booking.${action}`, 'booking', bookingId, { from: booking.status, to: target, hotelId });
+    await audit(client, userId, `booking.${action}`, 'booking', bookingId, { from: booking.status, to: target, hotelId, source: recipientId ? 'hotel_email' : 'staff_portal', ...(recipientId ? { recipientId } : {}) });
+    if (action === 'check-in') await queueAdminBookingEmail(client, bookingId, 'admin_guest_checked_in');
     return { id: bookingId, status: target, reused: false };
-  });
 }
 
 export async function hotelCalendar(hotelId: string, from: string, to: string, includeRates: boolean) {

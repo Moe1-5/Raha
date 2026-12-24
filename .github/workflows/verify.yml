@@ -61,3 +61,7 @@ jobs:
         run: |
           docker build -f deploy/Dockerfile.web -t raha-web:verified .
           docker run --rm -e RAHA_DOMAIN=release.example.invalid --entrypoint caddy raha-web:verified validate --config /etc/caddy/Caddyfile
+      - name: Build and validate the Railway frontend image
+        run: |
+          docker build -f deploy/Dockerfile.railway-web --build-arg VITE_API_BASE_URL=https://api.release.example.invalid --build-arg VITE_ENABLE_RESERVATIONS=true -t raha-railway-web:verified .
+          docker run --rm -e PORT=8080 --entrypoint caddy raha-railway-web:verified validate --config /etc/caddy/Caddyfile

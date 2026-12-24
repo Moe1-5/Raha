@@ -30,6 +30,7 @@ const AuthPage = lazy(() =>
   })),
 );
 const PasswordRecoveryPage = lazy(() => import('./portal/customer/PasswordRecoveryPage').then(module => ({ default: module.PasswordRecoveryPage })));
+const HotelCheckInPage = lazy(() => import('./portal/HotelCheckInPage').then(module => ({ default: module.HotelCheckInPage })));
 import { SiteMediaProvider } from './portal/shared/site-media';
 import { DevelopmentRibbon } from './components/DevelopmentRibbon';
 ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -46,7 +47,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         </div>
       }
     >
-      {path === "/checkout" ||
+      {path === '/hotel/check-in' ? <HotelCheckInPage /> : path === "/checkout" ||
       path.startsWith("/hotels/") ||
       (path === "/book" &&
         new URLSearchParams(location.search).has("checkout")) ? (

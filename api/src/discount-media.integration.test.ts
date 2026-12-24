@@ -14,7 +14,7 @@ import { discountAmount } from './discounts.js';
 
 test('discount pricing, concurrency, immutable payment snapshots and managed media publication',async t=>{
   assert.ok(!isProduction && /^\/raha_remaining_test_[a-f0-9]+$/.test(new URL(databaseUrl()).pathname),'Disposable test database required');
-  process.env.IMAGE_UPLOAD_DIR=await mkdtemp(join(tmpdir(),'raha-discount-media-'));
+  process.env.IMAGE_UPLOAD_DIR=await mkdtemp(join(tmpdir(),'raha-discount-media-')); process.env.IMAGE_STORAGE_PROVIDER='filesystem';
   let app=buildApp();
   async function account(role:string){const id=(await pool.query("INSERT INTO users(email,password_hash,totp_secret,role) VALUES($1,'unused','unused',$2) RETURNING id",[`discount-${randomUUID()}@example.invalid`,role])).rows[0].id;const token=randomBytes(32).toString('base64url');await pool.query("INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '1 hour')",[id,tokenHash(token)]);return {id,headers:{authorization:`Bearer ${token}`}};}
   const admin=await account('admin'),staff=await account('hotel_staff');

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type TextareaHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type TextareaHTMLAttributes, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { useLocale } from "./Locale";
 import { Button, Field } from './ui';
@@ -36,20 +36,21 @@ export function PasswordInput(props: InputHTMLAttributes<HTMLInputElement>) {
   </div>;
 }
 
-export function Confirmation({ title, children, busy, onCancel, onConfirm, confirmLabel, confirmDisabled = false, cancelLabel }: { title: string; children: ReactNode; busy: boolean; onCancel: () => void; onConfirm: () => void; confirmLabel?: string; confirmDisabled?: boolean; cancelLabel?: string }) {
+export function Confirmation({ title, children, busy, onCancel, onConfirm, confirmLabel, confirmDisabled = false, cancelLabel, variant = "danger" }: { title: string; children: ReactNode; busy: boolean; onCancel: () => void; onConfirm: () => void; confirmLabel?: string; confirmDisabled?: boolean; cancelLabel?: string; variant?: "primary" | "danger" }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const { t } = useLocale();
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} aria-labelledby="confirm-title" onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }} className="w-[calc(100%-2rem)] max-w-lg rounded-3xl border border-coffee/10 bg-paper p-6 text-coffee shadow-xl backdrop:bg-coffee/40">
-    <h2 id="confirm-title" className="text-xl font-extrabold">{title}</h2>
+  return <dialog ref={ref} aria-labelledby={titleId} aria-busy={busy} onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }} className="w-[calc(100%-2rem)] max-w-lg rounded-3xl border border-coffee/10 bg-paper p-6 text-coffee shadow-xl backdrop:bg-coffee/40">
+    <h2 id={titleId} className="text-xl font-extrabold">{title}</h2>
     <div className="my-5 text-sm leading-8">{children}</div>
     <div className="flex flex-wrap gap-3">
       <button autoFocus type="button" className="portal-button portal-button-secondary" disabled={busy} onClick={onCancel}>{cancelLabel || t("رجوع", "Go back", 'Geri dön')}</button>
-      <button type="button" className="portal-button portal-button-danger" disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? t("جارٍ الحفظ…", "Saving…") : confirmLabel || t("تأكيد تعطيل الحساب", "Confirm deactivation")}</button>
+      <button type="button" className={`portal-button portal-button-${variant}`} disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? t("جارٍ الحفظ…", "Saving…", "Kaydediliyor…") : confirmLabel || t("تأكيد تعطيل الحساب", "Confirm deactivation")}</button>
     </div>
   </dialog>;
 }

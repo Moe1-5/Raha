@@ -28,6 +28,7 @@ import { SupportInbox } from "./operations/SupportInbox";
 import { People, Security } from "./operations/People";
 import { Finance } from "./operations/Finance";
 import { Logs } from "./operations/Logs";
+import { AdminBookingEmails } from './operations/AdminBookingEmails';
 import { Discounts } from './operations/Discounts';
 import { SiteMedia } from './operations/SiteMedia';
 import { DemoTesting } from './operations/DemoTesting';
@@ -391,6 +392,7 @@ function Operations({ role }: { role: Role }) {
             <People key={tab} {...props} kind={tab} />
           )}
           {tab === "finance" && admin && <Finance key={hotelId} {...props} />}
+          {tab === 'notifications' && admin && <AdminBookingEmails key={session.token} token={session.token} />}
           {(tab === "notifications" || tab === "audit") && admin && (
             <Logs key={tab} {...props} kind={tab} />
           )}

@@ -8,11 +8,12 @@ export type BookingEmailSettings = {
   enabled: boolean;
   reminderEnabled: boolean;
   reminderHour: number;
+  checkInLinksEnabled: boolean;
   recipients: { name: string; email: string; language: "ar" | "en" | "tr" }[];
 };
 
 export const defaultBookingEmails = (): BookingEmailSettings => ({
-  enabled: false, reminderEnabled: true, reminderHour: 9, recipients: [],
+  enabled: false, reminderEnabled: true, reminderHour: 9, checkInLinksEnabled: false, recipients: [],
 });
 
 export function bookingEmailError(value: BookingEmailSettings) {
@@ -70,6 +71,10 @@ export function BookingEmailForm({ value, dirty, busy, onChange, onSave, onDisca
           {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>)}
         </select>
       </Field>
+      <label className="flex items-start gap-3 text-sm font-bold">
+        <input type="checkbox" className="mt-1 h-5 w-5 accent-teal" checked={value.checkInLinksEnabled} onChange={e => onChange({ ...value, checkInLinksEnabled: e.target.checked })} />
+        {t("إرسال رابط تسجيل الوصول يوم الوصول (09:00 بتوقيت السعودية، أو فور تأكيد الحجز إذا تجاوز الوقت)", "Send a check-in link on arrival day (09:00 Saudi time, or immediately for later confirmations)", "Varış günü giriş bağlantısı gönder (Suudi Arabistan saatiyle 09:00; daha geç onaylarda hemen)")}
+      </label>
       <p className="text-sm leading-7 text-coffee/70">{t(
         "يصل تأكيد الحجز للعميل فور تأكيد الحجز. عند تفعيل رسائل الفندق، يصل التأكيد فورًا إلى جهات الاتصال المحفوظة ويُرسل تذكير قبل الوصول بيوم في الساعة المحددة إذا كان التذكير مفعّلًا. حجوزات الوصول في اليوم نفسه تتلقى التأكيد الفوري فقط. من دون جهات اتصال محفوظة، لا يُرسل بريد إلى هذه القائمة.",
         "The customer receives confirmation immediately when the booking is confirmed. When hotel emails are enabled, saved contacts receive immediate confirmation and, if reminders are enabled, a reminder the day before arrival at the selected hour. Same-day arrivals receive immediate confirmation only. With no saved contacts, no email is sent to this list.",
@@ -81,6 +86,11 @@ export function BookingEmailForm({ value, dirty, busy, onChange, onSave, onDisca
         "Ayarlar ve zamanlama yalnızca yeni rezervasyonlar için geçerlidir. Kişi eklemek önceki rezervasyonlar için e-posta göndermez. E-postaları kapatmak veya bir kişiyi kaldırmak ilgili sıradaki e-postaları engeller. Rezervasyon iptali onaylandığında otel kişilerine bildirim gönderilir. E-postalar konaklama durumunu değiştirmez; giriş ve çıkışı Rezervasyonlar sayfasından kaydedin.",
       )}</p>
       <div className="grid gap-4">
+        <p className="text-sm leading-7 text-coffee/70">{t(
+          "هذه القائمة مخصصة لفريق الفندق. اضبط رسائل الإدارة المستقلة من صفحة الإشعارات. رابط تسجيل الوصول خاص بالمستلم ولا يتطلب حساب موظف؛ ينتهي بنهاية يوم الوصول، ولا يسجّل الوصول إلا بعد الضغط على زر التأكيد داخل الصفحة.",
+          "This list is for the hotel team. Configure separate admin emails under Notifications. A private check-in link needs no staff account, expires at the end of arrival day and only records arrival after confirmation on the page.",
+          "Bu liste otel ekibi içindir. Ayrı yönetici e-postalarını Bildirimler bölümünden ayarlayın. Özel giriş bağlantısı personel hesabı gerektirmez, varış günü sonunda sona erer ve yalnızca sayfada onay verildiğinde giriş kaydeder.",
+        )}</p>
         <h3 className="font-bold">{t("جهات اتصال البريد فقط", "Email-only contacts", "Yalnızca e-posta kişileri")} ({value.recipients.length}/10)</h3>
         {value.recipients.map((recipient, index) => <fieldset key={index} className="grid min-w-0 gap-4 rounded-2xl border border-coffee/10 p-4">
           <legend className="px-2 text-sm font-bold">{t("جهة الاتصال", "Contact", "Kişi")} {index + 1}</legend>

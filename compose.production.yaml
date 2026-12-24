@@ -12,6 +12,7 @@ x-api: &api
     PORT: "4100"
     IMAGE_UPLOAD_DIR: /app/uploads
     ALLOWED_ORIGINS: https://${RAHA_DOMAIN:?Set RAHA_DOMAIN to the site hostname}
+    PUBLIC_SITE_URL: https://${RAHA_DOMAIN:?Set RAHA_DOMAIN to the site hostname}
     TRUSTED_PROXY_ADDRESSES: 172.30.42.10
     ENABLE_WHATSAPP_RESERVATIONS: "true"
     ENABLE_LIVE_BOOKING: "false"

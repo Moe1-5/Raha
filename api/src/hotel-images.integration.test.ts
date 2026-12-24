@@ -12,7 +12,7 @@ import { tokenHash } from './security.js';
 
 test('hotel uploads are validated, isolated, persistent and published only through the saved gallery',async t=>{
   assert.ok(!isProduction && /^\/raha_remaining_test_[a-f0-9]+$/.test(new URL(databaseUrl()).pathname),'Disposable remaining-work database required');
-  const directory=await mkdtemp(join(tmpdir(),'raha-upload-test-')); process.env.IMAGE_UPLOAD_DIR=directory;
+  const directory=await mkdtemp(join(tmpdir(),'raha-upload-test-')); process.env.IMAGE_UPLOAD_DIR=directory; process.env.IMAGE_STORAGE_PROVIDER='filesystem';
   let app=buildApp();
   async function account(role:string) {
     const id=(await pool.query("INSERT INTO users(email,password_hash,totp_secret,role) VALUES($1,'unused','unused',$2) RETURNING id",[`image-${randomUUID()}@example.invalid`,role])).rows[0].id;

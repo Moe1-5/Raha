@@ -6,6 +6,7 @@ import { siteArtworkPositions,hotelArtworkPositions,upsertMediaEntry,type MediaP
 import { MarketingImageSlider } from '../../components/MarketingImageSlider';
 import { HotelImage } from '../shared/HotelImage';
 import { Alert,Button,Field,Panel,field } from '../shared/ui';
+import { Confirmation } from '../shared/inputs';
 import { HotelImageUpload } from './HotelImageUpload';
 import { PhotoCollectionEditor } from './PhotoCollectionEditor';
 import type { Language } from '../../i18n';
@@ -55,6 +56,7 @@ export function MediaLanguageEditor({token,position,language,entries,loaded,onSa
 function MediaPositionEditor({token,positions,title,subtitle}:{token:string;positions:MediaPosition[];title:string;subtitle:string}) {
   const {t}=useLocale(),data=useResource<{media:MediaEntry[]}>('/v1/site-media');
   const [slot,setSlot]=useState(positions[0][0]),[entries,setEntries]=useState<MediaEntry[]|null>(null),[status,setStatus]=useState<Partial<Record<Language,EditorStatus>>>({});
+  const [pendingSlot,setPendingSlot]=useState<string|null>(null);
   useEffect(()=>{if(data.data)setEntries(data.data.media);},[data.data]);
   const position=positions.find(p=>p[0]===slot)||positions[0];
   const onStatus=useCallback((language:Language,value:EditorStatus)=>setStatus(current=>({...current,[language]:value})),[]);
@@ -66,9 +68,15 @@ function MediaPositionEditor({token,positions,title,subtitle}:{token:string;posi
   return <Panel title={title} subtitle={subtitle}>
     <Alert>{data.error}</Alert>
     <div className="mb-5 max-w-xl"><Field label={t('موضع الصورة','Image position')}><select className={field} value={slot} disabled={busy} onChange={event=>{
-      if(Object.values(status).some(s=>s?.dirty)&&!window.confirm(t('تجاهل التعديلات غير المحفوظة في اللغات الثلاث؟','Discard unsaved changes across the three languages?')))return;
+      if(Object.values(status).some(s=>s?.dirty)){setPendingSlot(event.target.value);return;}
       setStatus({});setSlot(event.target.value);
     }}>{positions.map(p=><option key={p[0]} value={p[0]}>{t(p[1],p[2])}</option>)}</select></Field></div>
+    {pendingSlot && <Confirmation title={t('تجاهل التغييرات؟','Discard changes?','Değişiklikler silinsin mi?')} busy={busy}
+      confirmLabel={t('تجاهل التغييرات والمتابعة','Discard and continue','Sil ve devam et')}
+      cancelLabel={t('متابعة التعديل','Keep editing','Düzenlemeye devam et')}
+      onCancel={()=>setPendingSlot(null)} onConfirm={()=>{setStatus({});setSlot(pendingSlot);setPendingSlot(null);}}>
+      {t('تجاهل التعديلات غير المحفوظة في اللغات الثلاث؟','Discard unsaved changes across the three languages?','Üç dildeki kaydedilmemiş değişiklikler silinsin mi?')}
+    </Confirmation>}
     <p className="mb-4 text-sm text-coffee/65">{t('ثلاثة معارض مستقلة: ارفع واحفظ صور كل لغة في عمودها. حفظ لغة لا يغير صور اللغات الأخرى.','Three independent galleries: upload and save each language in its own column. Saving one language does not change the others.')}</p>
     {slot==='hero-background'&&<p className="mb-4 text-sm text-teal">{t('خلفية ثابتة خلف صورة القسم الرئيسي، مستقلة عن العرض المتحرك. تُقص الصورة لتملأ المساحة؛ دون صورة تبقى الخلفية بيج.','A static background behind the hero poster, separate from the slideshow. Images crop to fill; without an image, the background stays beige.')}</p>}
     <div className="grid items-start gap-4 xl:grid-cols-3">{displayLanguages.map(language=><MediaLanguageEditor key={slot+':'+language} token={token} position={position} language={language} entries={entries||[]} loaded={entries!==null} onSaved={onSaved} onStatus={onStatus}/>)}</div>

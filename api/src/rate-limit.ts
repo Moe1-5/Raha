@@ -3,7 +3,7 @@ import { rateLimitSubjectHash } from './security.js';
 
 export type PublicRateLimitScope = 'booking_hold' | 'checkout_session' | 'support_message' | 'admin_login'
   | 'recovery_request' | 'recovery_subject' | 'recovery_verify' | 'credential_reauth'
-  | 'customer_access_request' | 'customer_access_subject' | 'customer_access_verify' | 'payment_verify' | 'cancellation_request' | 'hotel_image_upload';
+  | 'customer_access_request' | 'customer_access_subject' | 'customer_access_verify' | 'payment_verify' | 'cancellation_request' | 'hotel_image_upload' | 'hotel_check_in';
 
 export async function consumePublicRateLimit(scope: PublicRateLimitScope, clientIp: string, limit: number, windowSeconds: number) {
   await pool.query(`DELETE FROM public_rate_limits WHERE ctid IN (

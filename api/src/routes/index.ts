@@ -33,6 +33,7 @@ import { registerDiscountRoutes } from './admin/discounts.js';
 import { registerSiteMediaRoutes } from './admin/site-media.js';
 import { registerDemoRoutes } from './admin/demo.js';
 import { registerHotelBookingEmailRoutes } from './admin/hotel-booking-emails.js';
+import { registerHotelCheckInRoutes } from './hotel-check-in.js';
 
 /** Register feature routes on the root instance so security hooks remain shared. */
 export function registerApiRoutes(app: FastifyInstance): void {
@@ -53,6 +54,7 @@ export function registerApiRoutes(app: FastifyInstance): void {
   registerAccessRoutes(app);
   registerAdminHotelsRoutes(app);
   registerHotelBookingEmailRoutes(app);
+  registerHotelCheckInRoutes(app);
   registerAdminRoomTypesRoutes(app);
   registerAdminInventoryRoutes(app);
   registerAdminBookingsRoutes(app);

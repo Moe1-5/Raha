@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { demoPasswordLoginEnabled } from './demo-environment.js';
+import { demoPasswordLoginEnabled, pilotPasswordLoginEnabled } from './demo-environment.js';
+import { validateImageStorageConfiguration } from './image-storage-config.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -26,12 +27,16 @@ export function moyasarKeysMatchMode(env: NodeJS.ProcessEnv = process.env): bool
 }
 
 export function validateRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): void {
+  validateImageStorageConfiguration(env);
   if (env.ENABLE_WHATSAPP_RESERVATIONS === 'true') {
     if (!/^\+[1-9]\d{7,14}$/.test(env.WHATSAPP_RESERVATION_NUMBER || '')) throw new Error('WhatsApp reservations require an international WHATSAPP_RESERVATION_NUMBER');
     if (env.ENABLE_LIVE_BOOKING === 'true' || env.MOYASAR_LIVE === 'true') throw new Error('WhatsApp reservations and live gateway checkout cannot be enabled together');
   }
   if (env.DEV_DEMO_PASSWORD_LOGIN === 'true' && !demoPasswordLoginEnabled(env)) {
     throw new Error('Password-only demo login requires an isolated mock demo and an unexpired private access gate');
+  }
+  if (env.DEV_WHATSAPP_PILOT_PASSWORD_LOGIN === 'true' && !pilotPasswordLoginEnabled(env)) {
+    throw new Error('Password-only pilot login requires the isolated local WhatsApp pilot and an unexpired private access gate');
   }
   const configuredPort = Number(env.PORT ?? 4100);
   if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65535) throw new Error('PORT must be an integer from 1 to 65535');

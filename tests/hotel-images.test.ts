@@ -12,4 +12,5 @@ test('image upload errors are Arabic in Arabic and unchanged in English',()=>{
   for(const error of ['Image must be no larger than 5 MB','Choose uploaded images belonging to this hotel','Upload a valid non-animated JPEG, PNG or WebP image (up to 20 megapixels)','Too many image uploads. Please try again shortly.']) {
     expect(localizeError(error,'ar')).not.toBe(error);expect(localizeError(error,'en')).toBe(error);
   }
+  expect(localizeError('Image storage is unavailable. Please try again.','ar')).toContain('تخزين الصور');
 });

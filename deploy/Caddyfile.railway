@@ -1,0 +1,26 @@
+{
+	auto_https off
+	admin off
+}
+
+:{$PORT:8080} {
+	encode zstd gzip
+	root * /srv
+	header X-Content-Type-Options nosniff
+	header Referrer-Policy no-referrer
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Hashed build assets must return 404 when missing, not the SPA document.
+	handle /assets/* {
+		file_server
+	}
+
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

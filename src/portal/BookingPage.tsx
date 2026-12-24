@@ -19,6 +19,8 @@ import { readCustomer } from "./shared/customer-session";
 import { HotelGallery } from "./customer/HotelGallery";
 import { cityLabel } from './customer/hotel-groups';
 import { AccountInvitation } from "./customer/AccountInvitation";
+import { reservationWhatsAppMessage } from "./customer/whatsapp-quote";
+import { WhatsAppQuoteActions } from './customer/WhatsAppQuoteActions';
 import { hotelContent, hotelHref, resolveHotelContent } from "./customer/hotel-content";
 import { readStaySelection } from "./customer/stay-selection";
 import {
@@ -107,6 +109,9 @@ function BookingFlow() {
     [result, setResult] = useState<Confirmation | null>(null),
     [accepted, setAccepted] = useState(false);
   const whatsapp = checkout ? checkout.mode === "whatsapp" : config.data?.mode === "whatsapp";
+  const whatsappMessage = checkout?.whatsappDetails
+    ? reservationWhatsAppMessage({ ...checkout, whatsappDetails: checkout.whatsappDetails }, language)
+    : checkout?.whatsappQuote;
   const [resume, setResume] = useState<{
     id: string;
     token: string | null;
@@ -169,6 +174,10 @@ function BookingFlow() {
     setQuote(null);
   }
   function received(value: Confirmation) {
+    if (value.whatsappCheckout) {
+      setCheckout(value.whatsappCheckout);
+      sessionStorage.setItem("raha-active-checkout", JSON.stringify(value.whatsappCheckout));
+    }
     setResult((previous) => mergePaymentResult(previous, value));
     if (value.bookingId && value.accessToken)
       sessionStorage.setItem(
@@ -338,18 +347,8 @@ function BookingFlow() {
         method: "POST",
         token: customer?.token,
         idempotencyKey: current.checkoutKey,
-        body: { holdId: current.holdId, ...guest },
+        body: { holdId: current.holdId, ...guest, language },
       });
-      if (response.mode === "whatsapp") {
-        response.whatsappQuote = [
-          t("أرغب في متابعة عرض الحجز التالي.", "I'd like to proceed with this reservation quote.", "Bu rezervasyon teklifiyle devam etmek istiyorum."),
-          `${t("المرجع", "Reference", "Referans")}: ${response.id}`,
-          [hotel && name(hotel), room && name(room)].filter(Boolean).join(" · "),
-          `${search.checkIn} → ${search.checkOut}`,
-          `${t("الغرف / الضيوف", "Rooms / guests", "Oda / misafir")}: ${search.rooms} / ${search.guests}`,
-          `${t("الإجمالي المعروض", "Quoted total", "Teklif toplamı")}: ${sar(response.amountHalalas, language)}`,
-        ].join("\n");
-      }
       sessionStorage.setItem(
         `raha-checkout:${response.id}`,
         response.clientToken,
@@ -640,11 +639,8 @@ function BookingFlow() {
             </p>
             <p className="mb-5 break-all rounded-xl bg-porcelain p-4 font-mono text-sm" dir="ltr">{checkout.id}</p>
             <div className="flex flex-wrap gap-3">
-              {checkout.whatsappNumber && checkout.whatsappQuote && (
-                <a className="portal-button portal-button-primary" target="_blank" rel="noreferrer"
-                  href={`https://wa.me/${checkout.whatsappNumber.replace(/^\+/, "")}?text=${encodeURIComponent(checkout.whatsappQuote)}`}>
-                  <SiWhatsapp size={18} /> {t("إرسال العرض عبر واتساب", "Send quote on WhatsApp", "Teklifi WhatsApp'tan gönder")}
-                </a>
+              {checkout.whatsappNumber && whatsappMessage && (
+                <WhatsAppQuoteActions number={checkout.whatsappNumber} message={whatsappMessage} />
               )}
               <Button variant="secondary" busy={action.busy} onClick={() => void checkPayment()}>
                 {t("تحقق من حالة الحجز", "Check reservation status", "Rezervasyon durumunu kontrol et")}

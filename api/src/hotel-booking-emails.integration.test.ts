@@ -53,7 +53,7 @@ test('email-only hotel recipients, scoped confirmations, durable reminders, canc
     ]};
     assert.equal((await app.inject({url:url(h1.hotelId)})).statusCode,401);
     assert.equal((await app.inject({url:url(h1.hotelId),headers:staff.headers})).statusCode,403);
-    assert.deepEqual((await app.inject({url:url(h1.hotelId),headers:admin.headers})).json(),{enabled:false,reminderEnabled:true,reminderHour:9,recipients:[]});
+    assert.deepEqual((await app.inject({url:url(h1.hotelId),headers:admin.headers})).json(),{enabled:false,reminderEnabled:true,reminderHour:9,checkInLinksEnabled:false,recipients:[]});
     assert.equal((await app.inject({method:'PUT',url:url(h1.hotelId),headers:staff.headers,payload:settings})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:url(h1.hotelId),headers:admin.headers,payload:{...settings,recipients:[]}})).statusCode,400);
     assert.equal((await app.inject({method:'PUT',url:url(h1.hotelId),headers:admin.headers,payload:{...settings,recipients:[settings.recipients[0],{...settings.recipients[0],email:'RECEPTION@example.invalid'}]}})).statusCode,400);

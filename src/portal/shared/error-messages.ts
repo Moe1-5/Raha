@@ -16,6 +16,7 @@ const arabic: Record<string, string> = {
   'This image position accepts one image':'هذا الموضع يقبل صورة واحدة فقط. استبدل الصورة الحالية.',
   'The site image library has reached its 200-image storage limit':'بلغت مكتبة الموقع حد تخزين ٢٠٠ صورة. راجع مسؤول التخزين.',
   'Image processing is busy. Please try again shortly.':'معالجة الصور مشغولة حاليًا. انتظر قليلًا ثم حاول مجددًا.',
+  'Image storage is unavailable. Please try again.':'خدمة تخزين الصور غير متاحة حاليًا. انتظر قليلًا ثم أعد المحاولة.',
   'Image must be no larger than 5 MB':'يجب أن تكون الصورة غير فارغة وألا يتجاوز حجمها ٥ ميغابايت.',
   'Upload a valid non-animated JPEG, PNG or WebP image (up to 20 megapixels)':'ارفع صورة سليمة غير متحركة بصيغة JPEG أو PNG أو WebP، لا تتجاوز ٢٠ ميغابكسل.',
   'Upload an image file':'اختر ملف صورة للرفع.',

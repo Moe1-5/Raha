@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 // Independent snapshot of the API contract before the modular route refactor.
 const expectedEndpoints = [
+  {"method":"GET","url":"/v1/admin/booking-email-preferences","developmentOnly":false},
+  {"method":"PUT","url":"/v1/admin/booking-email-preferences","developmentOnly":false},
+  {"method":"GET","url":"/v1/hotel-check-in","developmentOnly":false},
+  {"method":"POST","url":"/v1/hotel-check-in","developmentOnly":false},
   {"method":"GET","url":"/v1/admin/hotels/:hotelId/booking-emails","developmentOnly":false},
   {"method":"PUT","url":"/v1/admin/hotels/:hotelId/booking-emails","developmentOnly":false},
   {"method":"POST","url":"/v1/admin/hotels/:hotelId/images","developmentOnly":false},
@@ -152,7 +156,7 @@ for (const mode of ['development', 'production']) {
         assert.equal(preflight.statusCode, 204);
         assert.equal(preflight.headers['access-control-allow-origin'], 'https://review.example.invalid');
         assert.equal(preflight.headers['access-control-allow-headers'],
-          'Authorization, Content-Type, Idempotency-Key, X-Checkout-Token, X-Booking-Token');
+          'Authorization, Content-Type, Idempotency-Key, X-Checkout-Token, X-Booking-Token, X-Hotel-Check-In-Token');
       } finally {
         await app.close();
         await pool.end();
